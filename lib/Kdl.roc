@@ -3,6 +3,7 @@
 
 import CharKind
 import Cursor
+import Refusal
 import Spelling
 import Number
 
@@ -44,7 +45,7 @@ Kdl :: [].{
 		Null,
 	]
 
-	parse : Str -> Try(Document, [Invalid(Str), ..])
+	parse : Str -> Try(Document, [Refused(Refusal.Refusal), ..])
 	parse = |source| {
 		bytes = source.to_utf8()
 		without_bom = match bytes {
@@ -55,7 +56,7 @@ Kdl :: [].{
 		if List.is_empty(found.rest) {
 			Ok(found.nodes)
 		} else {
-			Err(Invalid("unexpected trailing content"))
+			Err(Refused(TrailingContent))
 		}
 	}
 }
@@ -64,12 +65,12 @@ Kdl :: [].{
 # Whitespace, comments, and line continuations.
 # ---------------------------------------------------------------
 
-parse_multiline_comment : List(U8) -> Try(List(U8), [Invalid(Str), ..])
+parse_multiline_comment : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 parse_multiline_comment = |bytes| {
 	# bytes starts with "/*"; comments nest, so track a depth.
-	go : List(U8), U64 -> Try(List(U8), [Invalid(Str), ..])
+	go : List(U8), U64 -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 	go = |rest, depth| match rest {
-		[] => Err(Invalid("unterminated block comment"))
+		[] => Err(Refused(UnterminatedBlockComment))
 		['*', '/', .. as more] => if depth == 1 {
 			Ok(more)
 		} else {
@@ -96,7 +97,7 @@ parse_single_line_comment = |bytes| {
 }
 
 # ws := unicode-space | multi-line-comment
-skip_ws_star : List(U8) -> Try(List(U8), [Invalid(Str), ..])
+skip_ws_star : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 skip_ws_star = |bytes| {
 	after_ws = Cursor.skip_while(bytes, |k| k == Ws)
 	match after_ws {
@@ -109,7 +110,7 @@ skip_ws_star = |bytes| {
 }
 
 # escline := '\' ws* (single-line-comment | newline | eof) ; bytes starts with '\'.
-try_escline : List(U8) -> Try(List(U8), [Invalid(Str), ..])
+try_escline : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 try_escline = |bytes| {
 	after_ws = skip_ws_star(List.drop_first(bytes, 1))?
 	match after_ws {
@@ -119,14 +120,14 @@ try_escline = |bytes| {
 			step = Cursor.next(after_ws)
 			match step.kind {
 				Nl => Ok(step.cursor)
-				_ => Err(Invalid("line continuation must end in a comment, newline, or eof"))
+				_ => Err(Refused(EsclineNeedsLineEnd))
 			}
 		}
 	}
 }
 
 # node-space := ws* escline ws* | ws+  (unrolled: any interleaving of ws units and esclines)
-skip_node_space_star : List(U8) -> Try(List(U8), [Invalid(Str), ..])
+skip_node_space_star : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 skip_node_space_star = |bytes| {
 	after_ws = Cursor.skip_while(bytes, |k| k == Ws)
 	match after_ws {
@@ -143,7 +144,7 @@ skip_node_space_star = |bytes| {
 }
 
 # line-space := node-space | newline | single-line-comment
-skip_line_space_star : List(U8) -> Try(List(U8), [Invalid(Str), ..])
+skip_line_space_star : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 skip_line_space_star = |bytes| {
 	after_ws = Cursor.skip_while(bytes, |k| k == Ws or k == Nl)
 	match after_ws {
@@ -169,7 +170,9 @@ at_node_end = |bytes| match bytes {
 	_ => Cursor.kind(bytes) == Nl
 }
 
-consume_node_terminator : List(U8) -> Try(List(U8), [Invalid(Str), ..])
+# Only ever called on bytes `at_node_end` has already accepted, and the five
+# cases here are that same five: there is no terminator left to refuse.
+consume_node_terminator : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 consume_node_terminator = |bytes| match bytes {
 	[] => Ok([])
 	['/', '/', ..] => Ok(parse_single_line_comment(bytes))
@@ -180,7 +183,7 @@ consume_node_terminator = |bytes| match bytes {
 		if step.kind == Nl {
 			Ok(step.cursor)
 		} else {
-			Err(Invalid("expected a node terminator"))
+			crash("a node ended on a character that is not a node terminator")
 		}
 	}
 }
@@ -191,7 +194,7 @@ consume_node_terminator = |bytes| match bytes {
 
 # bytes starts with '#': one of the six keywords, or a raw string, which opens
 # with '#' too.
-parse_hash_value : List(U8) -> Try({ body : Kdl.Body, rest : List(U8) }, [Invalid(Str), ..])
+parse_hash_value : List(U8) -> Try({ body : Kdl.Body, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_hash_value = |bytes| match bytes {
 	['#', 't', 'r', 'u', 'e', .. as more] => keyword_body(Boolean(Bool.True), more)
 	['#', 'f', 'a', 'l', 's', 'e', .. as more] => keyword_body(Boolean(Bool.False), more)
@@ -205,13 +208,13 @@ parse_hash_value = |bytes| match bytes {
 	}
 }
 
-keyword_body : Kdl.Body, List(U8) -> Try({ body : Kdl.Body, rest : List(U8) }, [Invalid(Str), ..])
+keyword_body : Kdl.Body, List(U8) -> Try({ body : Kdl.Body, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 keyword_body = |body, after| {
 	rest = CharKind.finish_token(after)?
 	Ok({ body: body, rest: rest })
 }
 
-parse_type_annotation : List(U8) -> Try({ ann : Kdl.Annotation, rest : List(U8) }, [Invalid(Str), ..])
+parse_type_annotation : List(U8) -> Try({ ann : Kdl.Annotation, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_type_annotation = |bytes| match bytes {
 	['(', .. as more] => {
 		after_ws = skip_ws_star(more)?
@@ -219,13 +222,13 @@ parse_type_annotation = |bytes| match bytes {
 		after_ws2 = skip_ws_star(found.rest)?
 		match after_ws2 {
 			[')', .. as rest] => Ok({ ann: Typed(found.value), rest: rest })
-			_ => Err(Invalid("expected ) to close a type annotation"))
+			_ => Err(Refused(UnclosedAnnotation))
 		}
 	}
 	_ => Ok({ ann: Untyped, rest: bytes })
 }
 
-parse_body : List(U8) -> Try({ body : Kdl.Body, rest : List(U8) }, [Invalid(Str), ..])
+parse_body : List(U8) -> Try({ body : Kdl.Body, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_body = |bytes| match bytes {
 	['#', ..] => parse_hash_value(bytes)
 	['"', ..] => {
@@ -237,14 +240,14 @@ parse_body = |bytes| match bytes {
 			found = Number.parse(bytes)?
 			Ok({ body: found.number, rest: found.rest })
 		} else if Number.almost_begins(bytes) {
-			Err(Invalid("a number needs an integer digit before the decimal point"))
+			Err(Refused(NumberNeedsIntegerDigit))
 		} else {
 			s = Spelling.parse(bytes)?
 			Ok({ body: Text(s.value), rest: s.rest })
 		}
 	}
 
-parse_value : List(U8) -> Try({ value : Kdl.Value, rest : List(U8) }, [Invalid(Str), ..])
+parse_value : List(U8) -> Try({ value : Kdl.Value, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_value = |bytes| {
 	ann = parse_type_annotation(bytes)?
 	after_ws = skip_node_space_star(ann.rest)?
@@ -258,7 +261,7 @@ parse_value = |bytes| {
 
 EntryKind : [ArgEntry(Kdl.Value), PropEntry(Kdl.Prop)]
 
-parse_prop_or_arg : List(U8) -> Try({ kind : EntryKind, rest : List(U8) }, [Invalid(Str), ..])
+parse_prop_or_arg : List(U8) -> Try({ kind : EntryKind, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_prop_or_arg = |bytes| {
 	# A key is a string and nothing else, so an annotation, a keyword, a raw
 	# string, or a number can only be an arg.
@@ -285,7 +288,7 @@ parse_prop_or_arg = |bytes| {
 
 NodeOutcome : [Kept(Kdl.Node), Discarded]
 
-parse_base_node : List(U8) -> Try({ outcome : NodeOutcome, rest : List(U8) }, [Invalid(Str), ..])
+parse_base_node : List(U8) -> Try({ outcome : NodeOutcome, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_base_node = |bytes| {
 	(slashdashed, start) = match bytes {
 		['/', '-', .. as more] => (Bool.True, skip_line_space_star(more)?)
@@ -309,7 +312,7 @@ parse_base_node = |bytes| {
 # block — any number of slashdashed ones around at most one real one — comes
 # last. Once any children marker (real or slashdashed) has been seen, no further
 # args or props are allowed: `foo123{bar}foo` is refused for exactly this reason.
-parse_entries : List(U8), List(Kdl.Value), List(Kdl.Prop) -> Try({ args : List(Kdl.Value), props : List(Kdl.Prop), rest : List(U8) }, [Invalid(Str), ..])
+parse_entries : List(U8), List(Kdl.Value), List(Kdl.Prop) -> Try({ args : List(Kdl.Value), props : List(Kdl.Prop), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_entries = |bytes, args, props| {
 	after_space = skip_node_space_star(bytes)?
 	match after_space {
@@ -337,7 +340,7 @@ parse_entries = |bytes, args, props| {
 		}
 }
 
-parse_children_phase : List(U8), List(Kdl.Node), Bool -> Try({ children : List(Kdl.Node), rest : List(U8) }, [Invalid(Str), ..])
+parse_children_phase : List(U8), List(Kdl.Node), Bool -> Try({ children : List(Kdl.Node), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_children_phase = |bytes, children, has_real| {
 	after_space = skip_node_space_star(bytes)?
 	if at_node_end(after_space) {
@@ -351,34 +354,34 @@ parse_children_phase = |bytes, children, has_real| {
 						found = parse_children(after_dash)?
 						parse_children_phase(found.rest, children, has_real)
 					}
-					_ => Err(Invalid("only a children block may follow a slashdash here"))
+					_ => Err(Refused(SlashdashNeedsChildrenBlock))
 				}
 			}
 			['{', ..] =>
 				if has_real {
-					Err(Invalid("a node may have only one children block"))
+					Err(Refused(SecondChildrenBlock))
 				} else {
 					found = parse_children(after_space)?
 					parse_children_phase(found.rest, found.children, Bool.True)
 				}
-			_ => Err(Invalid("expected a children block or the end of the node"))
+			_ => Err(Refused(ChildrenBlockOrNodeEndExpected))
 		}
 	}
 }
 
 # bytes starts with '{'.
-parse_children : List(U8) -> Try({ children : List(Kdl.Node), rest : List(U8) }, [Invalid(Str), ..])
+parse_children : List(U8) -> Try({ children : List(Kdl.Node), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_children = |bytes| {
 	found = parse_nodes(List.drop_first(bytes, 1))?
 	match found.rest {
 		['}', .. as rest] => Ok({ children: found.nodes, rest: rest })
-		_ => Err(Invalid("expected } to close a children block"))
+		_ => Err(Refused(UnclosedChildrenBlock))
 	}
 }
 
-parse_nodes : List(U8) -> Try({ nodes : List(Kdl.Node), rest : List(U8) }, [Invalid(Str), ..])
+parse_nodes : List(U8) -> Try({ nodes : List(Kdl.Node), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_nodes = |bytes| {
-	go : List(U8), List(Kdl.Node) -> Try({ nodes : List(Kdl.Node), rest : List(U8) }, [Invalid(Str), ..])
+	go : List(U8), List(Kdl.Node) -> Try({ nodes : List(Kdl.Node), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 	go = |remaining, acc| {
 		after_space = skip_line_space_star(remaining)?
 		match after_space {
@@ -403,22 +406,42 @@ parse_nodes = |bytes| {
 # what the corpus cannot.
 
 # The escape's `}` is missing, so the brace scan has no answer to give.
-expect match Kdl.parse("node \"\"\"\n\\u{41\n\"\"\"\n") {
-	Err(Invalid(reason)) => reason == "unterminated unicode escape"
-	Ok(_) => Bool.False
-}
+expect Kdl.parse("node \"\"\"\n\\u{41\n\"\"\"\n") == Err(Refused(UnterminatedUnicodeEscape))
 
 # A `\` between the braces. Resolving it as a whitespace escape would join the
 # digits into `\u{41}` and decode `A`; the escape is one token and this is not
 # a KDL document.
-expect match Kdl.parse("node \"\"\"\n\\u{4\\\n1}\n\"\"\"\n") {
-	Err(Invalid(reason)) => reason == "unterminated unicode escape"
-	Ok(_) => Bool.False
-}
+expect Kdl.parse("node \"\"\"\n\\u{4\\\n1}\n\"\"\"\n") == Err(Refused(UnterminatedUnicodeEscape))
 
 # A well-formed one still decodes, so neither refusal above is the scan simply
 # giving up on the whole branch.
 expect Kdl.parse("node \"\"\"\n\\u{41}\n\"\"\"\n") == Ok([plain("node", [untyped(Text("A"))], [])])
+
+# ---------------------------------------------------------------
+# The Refusals the corpus records no case for. Without these, a tag nothing
+# produces reads the same as one nothing can produce.
+# ---------------------------------------------------------------
+
+expect Kdl.parse("node 1e\n") == Err(Refused(ExponentNeedsDigit))
+
+# `.5` alone is read as a name and refused as one; only after `=` or an
+# annotation is it read as a number, which is where the spelling is refused.
+expect Kdl.parse("node k=.5\n") == Err(Refused(NumberNeedsIntegerDigit))
+
+# No trailing newline in either: a newline inside a single-line string is
+# refused for being a newline, before the string can run out.
+expect Kdl.parse("node \"abc") == Err(Refused(UnterminatedString))
+expect Kdl.parse("node #\"abc") == Err(Refused(UnterminatedRawString))
+
+expect Kdl.parse("node \"\"\"\nabc\n") == Err(Refused(UnterminatedMultilineString))
+expect Kdl.parse("node #x\n") == Err(Refused(RawStringExpectedAfterHash))
+expect Kdl.parse("/* x\nnode\n") == Err(Refused(UnterminatedBlockComment))
+expect Kdl.parse("node (a b)\n") == Err(Refused(UnclosedAnnotation))
+expect Kdl.parse("node {} /-foo\n") == Err(Refused(SlashdashNeedsChildrenBlock))
+
+# A `}` with no block open ends the node list, leaving text `parse` has no node
+# to read it as.
+expect Kdl.parse("node\n}\n") == Err(Refused(TrailingContent))
 
 # ---------------------------------------------------------------
 # What a Document is, rather than what it prints. The Canonical form sorts,

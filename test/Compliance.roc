@@ -4,6 +4,7 @@
 
 import kdl.Canonical
 import kdl.Kdl
+import kdl.Refusal
 import Corpus
 
 Compliance :: [].{
@@ -27,9 +28,9 @@ Compliance :: [].{
                     Rejected => Failed("parsed a document the corpus refuses")
                 }
             }
-            Err(Invalid(reason)) => {
+            Err(Refused(refusal)) => {
                 match case.expected {
-                    Canonical(_) => Failed("refused a document the corpus accepts: ${reason}")
+                    Canonical(_) => Failed("refused a document the corpus accepts: ${Refusal.to_str(refusal)}")
                     Rejected => Passed
                 }
             }

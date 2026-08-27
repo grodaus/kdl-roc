@@ -5,11 +5,12 @@
 import unicode.Scalar
 import CharKind
 import Cursor
+import Refusal
 
 Spelling :: [].{
 	# Never a number or a keyword — those are a Value's Body, and only a Value
 	# has one.
-	parse : List(U8) -> Try({ value : Str, rest : List(U8) }, [Invalid(Str), ..])
+	parse : List(U8) -> Try({ value : Str, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 	parse = |bytes| match bytes {
 		['"', '"', '"', ..] => parse_multiline_quoted(bytes)
 		['"', ..] => parse_single_line_quoted(bytes)
@@ -40,15 +41,15 @@ bare_identifier_start_ok = |bytes| match bytes {
 	_ => Cursor.kind(bytes) == Ident
 }
 
-parse_bare_identifier : List(U8) -> Try({ value : Str, rest : List(U8) }, [Invalid(Str), ..])
+parse_bare_identifier : List(U8) -> Try({ value : Str, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_bare_identifier = |bytes| {
 	if Bool.not(bare_identifier_start_ok(bytes)) {
-		Err(Invalid("expected an identifier"))
+		Err(Refused(IdentifierExpected))
 	} else {
 		found = Cursor.take_while(bytes, |k| k == Ident)
 		name = Str.from_utf8_lossy(found.taken)
 		if List.any(disallowed_keyword_identifiers, |kw| kw == name) {
-			Err(Invalid("'${name}' must be quoted, not a bare identifier"))
+			Err(Refused(KeywordMustBeQuoted(name)))
 		} else {
 			rest = CharKind.finish_token(found.cursor)?
 			Ok({ value: name, rest: rest })
@@ -59,9 +60,9 @@ parse_bare_identifier = |bytes| {
 # Decodes the escapes shared by quoted and multi-line strings, applied to a
 # body that (for multi-line strings) has already had its whitespace escapes
 # resolved and its indentation stripped.
-decode_escapes : List(U8) -> Try(Str, [Invalid(Str), ..])
+decode_escapes : List(U8) -> Try(Str, [Refused(Refusal.Refusal), ..])
 decode_escapes = |body| {
-	go : List(U8), List(U8) -> Try(List(U8), [Invalid(Str), ..])
+	go : List(U8), List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 	go = |acc, remaining| match remaining {
 		[] => Ok(acc)
 		['\\', 'n', .. as more] => go(List.append(acc, '\n'), more)
@@ -84,7 +85,7 @@ decode_escapes = |body| {
 					match Scalar.from_u32(cp) {
 						Ok(scalar) if !List.is_empty(h.digits) =>
 							go(List.concat(acc, Scalar.to_utf8(scalar)), rest_after)
-						_ => Err(Invalid("invalid unicode escape"))
+						_ => Err(Refused(UnicodeEscapeNotAScalar))
 					}
 				}
 				Err(e) => Err(e)
@@ -98,7 +99,7 @@ decode_escapes = |body| {
 		['\\', .. as more] => {
 			run = Cursor.take_while(more, |k| k == Ws or k == Nl)
 			if List.is_empty(run.taken) {
-				Err(Invalid("invalid escape sequence"))
+				Err(Refused(UnknownEscape))
 			} else {
 				go(acc, run.cursor)
 			}
@@ -110,10 +111,10 @@ decode_escapes = |body| {
 }
 
 # bytes is the content after `\u{`; collects up to 6 hex digits then requires `}`.
-take_hex_digits : List(U8), U64 -> Try({ digits : List(U8) }, [Invalid(Str), ..])
+take_hex_digits : List(U8), U64 -> Try({ digits : List(U8) }, [Refused(Refusal.Refusal), ..])
 take_hex_digits = |bytes, count|
 	if count > 6 {
-		Err(Invalid("unicode escape has too many hex digits"))
+		Err(Refused(UnicodeEscapeTooLong))
 	} else {
 		match bytes {
 			[b, .. as more] if CharKind.is_hex_digit(b) => {
@@ -121,7 +122,7 @@ take_hex_digits = |bytes, count|
 				Ok({ digits: List.prepend(rest.digits, b) })
 			}
 			['}', ..] => Ok({ digits: [] })
-			_ => Err(Invalid("unterminated unicode escape"))
+			_ => Err(Refused(UnterminatedUnicodeEscape))
 		}
 	}
 
@@ -129,12 +130,12 @@ take_hex_digits = |bytes, count|
 # a literal unescaped newline, and returns the still-encoded body. Whitespace
 # escapes and other escapes are both just copied through untouched here;
 # decoding happens once, in `decode_escapes`, after any dedent.
-scan_quoted_body : List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Invalid(Str), ..])
+scan_quoted_body : List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 scan_quoted_body = |bytes| {
-	go : List(U8), List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Invalid(Str), ..])
+	go : List(U8), List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 	go = |acc, remaining| match remaining {
 		['"', .. as more] => Ok({ body: acc, rest: more })
-		[] => Err(Invalid("unterminated string"))
+		[] => Err(Refused(UnterminatedString))
 		['\\', 'u', '{', .. as more] => {
 			hex = take_hex_digits(more, 0)?
 			go(List.concat(List.concat(acc, ['\\', 'u', '{']), List.take_first(more, List.len(hex.digits) + 1)), List.drop_first(more, List.len(hex.digits) + 1))
@@ -151,7 +152,7 @@ scan_quoted_body = |bytes| {
 		[_, ..] => {
 			step = Cursor.next(remaining)
 			if step.kind == Nl or step.kind == Bad {
-				Err(Invalid("illegal character in a single-line string"))
+				Err(Refused(IllegalCharacterInString))
 			} else {
 				go(List.concat(acc, step.taken), step.cursor)
 			}
@@ -160,7 +161,7 @@ scan_quoted_body = |bytes| {
 	go([], bytes)
 }
 
-parse_single_line_quoted : List(U8) -> Try({ value : Str, rest : List(U8) }, [Invalid(Str), ..])
+parse_single_line_quoted : List(U8) -> Try({ value : Str, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_single_line_quoted = |bytes| {
 	scanned = scan_quoted_body(List.drop_first(bytes, 1))?
 	value = decode_escapes(scanned.body)?
@@ -172,9 +173,9 @@ parse_single_line_quoted = |bytes| {
 # whitespace/newline characters) from a multi-line string's raw body, leaving
 # every other escape untouched for `decode_escapes` to resolve later, per the
 # spec's required order.
-resolve_ws_escapes : List(U8) -> Try(List(U8), [Invalid(Str), ..])
+resolve_ws_escapes : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 resolve_ws_escapes = |bytes| {
-	go : List(U8), List(U8) -> Try(List(U8), [Invalid(Str), ..])
+	go : List(U8), List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 	go = |acc, remaining| match remaining {
 		[] => Ok(acc)
 		['\\', .. as more] => {
@@ -210,21 +211,21 @@ is_ws_or_nl_start = |bytes| {
 # The `}` closing a `\u{...}`. Its absence is refused here rather than left to
 # `decode_escapes`: answering with the body's own length would have this pass
 # copy the whole remainder through as if it were the escape's content.
-find_brace : List(U8) -> Try(U64, [Invalid(Str), ..])
+find_brace : List(U8) -> Try(U64, [Refused(Refusal.Refusal), ..])
 find_brace = |bytes| match bytes {
 	['}', ..] => Ok(0)
 	[_, .. as more] => Ok(1 + find_brace(more)?)
-	[] => Err(Invalid("unterminated unicode escape"))
+	[] => Err(Refused(UnterminatedUnicodeEscape))
 }
 
 # Finds the first raw occurrence of a run of `quote_count` `"` bytes, not
 # counting one that's backslash-escaped (`\"""`, escaping the delimiter itself,
 # must not end the string early).
-find_closing_quotes : List(U8), U64 -> Try({ body : List(U8), rest : List(U8) }, [Invalid(Str), ..])
+find_closing_quotes : List(U8), U64 -> Try({ body : List(U8), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 find_closing_quotes = |bytes, quote_count| {
-	go : List(U8), List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Invalid(Str), ..])
+	go : List(U8), List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 	go = |acc, remaining| match remaining {
-		[] => Err(Invalid("unterminated multi-line string"))
+		[] => Err(Refused(UnterminatedMultilineString))
 		['\\', b, .. as more] => go(List.concat(acc, ['\\', b]), more)
 		['"', ..] if Cursor.starts_with(remaining, List.repeat('"', quote_count)) =>
 			Ok({ body: acc, rest: List.drop_first(remaining, quote_count) })
@@ -241,25 +242,25 @@ is_all_ws = |bytes| List.is_empty(Cursor.skip_while(bytes, |k| k == Ws))
 
 # Checks a multi-line string's last line is whitespace only — that is the dedent
 # prefix — and strips it from every other, non-blank line.
-dedent_lines : List(U8) -> Try(List(U8), [Invalid(Str), ..])
+dedent_lines : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 dedent_lines = |resolved| {
 	split = split_lines(resolved)
 	if Bool.not(is_all_ws(split.last)) {
-		Err(Invalid("multi-line string's final line must be whitespace only"))
+		Err(Refused(MultilineFinalLineNotBlank))
 	} else {
 		stripped = List.map_try(split.content, |line| strip_prefix_line(line, split.last))?
 		Ok(join_with_newline(stripped))
 	}
 }
 
-strip_prefix_line : List(U8), List(U8) -> Try(List(U8), [Invalid(Str), ..])
+strip_prefix_line : List(U8), List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 strip_prefix_line = |line, prefix|
 	if is_all_ws(line) {
 		Ok([])
 	} else if Cursor.starts_with(line, prefix) {
 		Ok(List.drop_first(line, List.len(prefix)))
 	} else {
-		Err(Invalid("multi-line string line does not match the closing indentation"))
+		Err(Refused(MultilineIndentationMismatch))
 	}
 
 # Splitting on newlines always yields a last line, empty input included, so it
@@ -283,11 +284,11 @@ join_with_newline = |lines| match lines {
 	[first, .. as rest] => List.concat(List.concat(first, ['\n']), join_with_newline(rest))
 }
 
-parse_multiline_quoted : List(U8) -> Try({ value : Str, rest : List(U8) }, [Invalid(Str), ..])
+parse_multiline_quoted : List(U8) -> Try({ value : Str, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_multiline_quoted = |bytes| {
 	opener = Cursor.next(List.drop_first(bytes, 3))
 	if opener.kind != Nl {
-		Err(Invalid("a multi-line string must start with a newline after \"\"\""))
+		Err(Refused(MultilineNeedsNewlineAfterOpener))
 	} else {
 		found = find_closing_quotes(opener.cursor, 3)?
 		resolved = resolve_ws_escapes(found.body)?
@@ -304,7 +305,7 @@ count_leading_hashes = |bytes| match bytes {
 	_ => 0
 }
 
-parse_raw_string : List(U8) -> Try({ value : Str, rest : List(U8) }, [Invalid(Str), ..])
+parse_raw_string : List(U8) -> Try({ value : Str, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_raw_string = |bytes| {
 	hashes = count_leading_hashes(bytes)
 	after_hashes = List.drop_first(bytes, hashes)
@@ -312,7 +313,7 @@ parse_raw_string = |bytes| {
 		['"', '"', '"', .. as more] => {
 			opener = Cursor.next(more)
 			if opener.kind != Nl {
-				Err(Invalid("a multi-line raw string must start with a newline"))
+				Err(Refused(RawMultilineNeedsNewlineAfterOpener))
 			} else {
 				closer = List.concat(['"', '"', '"'], List.repeat('#', hashes))
 				found = find_closing_raw(opener.cursor, closer, Bool.True)?
@@ -327,21 +328,21 @@ parse_raw_string = |bytes| {
 			rest = CharKind.finish_token(found.rest)?
 			Ok({ value: Str.from_utf8_lossy(found.body), rest: rest })
 		}
-		_ => Err(Invalid("expected a raw string after #"))
+		_ => Err(Refused(RawStringExpectedAfterHash))
 	}
 }
 
 # `multiline` allows literal newlines in the body (the triple-quote form); a
 # single-line raw string must not contain one.
-find_closing_raw : List(U8), List(U8), Bool -> Try({ body : List(U8), rest : List(U8) }, [Invalid(Str), ..])
+find_closing_raw : List(U8), List(U8), Bool -> Try({ body : List(U8), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 find_closing_raw = |bytes, closer, multiline| {
-	go : List(U8), List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Invalid(Str), ..])
+	go : List(U8), List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 	go = |acc, remaining| match remaining {
-		[] => Err(Invalid("unterminated raw string"))
+		[] => Err(Refused(UnterminatedRawString))
 		['"', ..] if Cursor.starts_with(remaining, closer) => Ok({ body: acc, rest: List.drop_first(remaining, List.len(closer)) })
 		[b, .. as more] =>
 			if Bool.not(multiline) and Cursor.kind(remaining) == Nl {
-				Err(Invalid("a single-line raw string cannot contain a literal newline"))
+				Err(Refused(NewlineInSingleLineRawString))
 			} else {
 				go(List.append(acc, b), more)
 			}

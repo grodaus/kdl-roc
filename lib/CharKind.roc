@@ -5,6 +5,8 @@
 # out by name. `scan` answers a byte length, and Cursor is the only caller that
 # may read one: advancing past a character belongs there, not to a parser.
 
+import Refusal
+
 CharKind :: [].{
 	Kind : [Struct(U8), Ws, Nl, Bad, Ident, Eof]
 
@@ -31,11 +33,11 @@ CharKind :: [].{
 	# token). `=` is included for the same reason a property key's string is a
 	# token in its own right: `prop=val` has no space before the marker. `)`
 	# closes a type annotation's content, which is a token too: `(type)`.
-	finish_token : List(U8) -> Try(List(U8), [Invalid(Str), ..])
+	finish_token : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
 	finish_token = |bytes| if valid_after_token(bytes) {
 		Ok(bytes)
 	} else {
-		Err(Invalid("unexpected character after a token"))
+		Err(Refused(UnexpectedCharacterAfterToken))
 	}
 
 	is_digit : U8 -> Bool

@@ -3,6 +3,7 @@
 # Body a Value carries.
 
 import CharKind
+import Refusal
 
 Number :: [].{
 	Sign : [Positive, Negative]
@@ -40,7 +41,7 @@ Number :: [].{
 		_ => Bool.False
 	}
 
-	parse : List(U8) -> Try({ number : [Integer(I128), Decimal(Decimal), ..], rest : List(U8) }, [Invalid(Str), ..])
+	parse : List(U8) -> Try({ number : [Integer(I128), Decimal(Decimal), ..], rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 	parse = |bytes| {
 		(sign, unsigned) = match bytes {
 			['+', .. as more] => (Positive, more)
@@ -79,14 +80,14 @@ take_radix_digits = |bytes, radix, acc| match bytes {
 	_ => { value: acc, rest: bytes }
 }
 
-parse_radix : List(U8), I128, Number.Sign -> Try({ number : [Integer(I128), Decimal(Number.Decimal), ..], rest : List(U8) }, [Invalid(Str), ..])
+parse_radix : List(U8), I128, Number.Sign -> Try({ number : [Integer(I128), Decimal(Number.Decimal), ..], rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_radix = |bytes, radix, sign| match bytes {
 	[b, ..] if valid_radix_digit(b, radix) => {
 		found = take_radix_digits(bytes, radix, 0)
 		rest = CharKind.finish_token(found.rest)?
 		Ok({ number: Integer(signed(found.value, sign)), rest: rest })
 	}
-	_ => Err(Invalid("expected a digit"))
+	_ => Err(Refused(RadixDigitExpected))
 }
 
 # Consumes a run of digit/underscore characters, returning the digits
@@ -102,11 +103,13 @@ take_decimal_digits = |bytes| {
 	go([], bytes)
 }
 
-parse_decimal : List(U8), Number.Sign -> Try({ number : [Integer(I128), Decimal(Number.Decimal), ..], rest : List(U8) }, [Invalid(Str), ..])
+parse_decimal : List(U8), Number.Sign -> Try({ number : [Integer(I128), Decimal(Number.Decimal), ..], rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_decimal = |bytes, sign| {
 	int_part = take_decimal_digits(bytes)
+	# `begins` is what sends a text here, and it answers Bool.True only for a
+	# digit or a sign then a digit; the radix prefixes leave before this.
 	if List.is_empty(int_part.digits) {
-		Err(Invalid("expected a digit"))
+		crash("a decimal number with no digits, which `begins` should have refused to call this on")
 	} else {
 		integer = Str.from_utf8_lossy(int_part.digits)
 		match int_part.rest {
@@ -126,9 +129,9 @@ parse_decimal = |bytes, sign| {
 					rest: rest,
 				})
 			} else {
-				Err(Invalid("a fraction needs a digit after the decimal point"))
+				Err(Refused(FractionNeedsDigit))
 			}
-			['.', ..] => Err(Invalid("a fraction needs a digit after the decimal point"))
+			['.', ..] => Err(Refused(FractionNeedsDigit))
 			_ => {
 				exp = parse_exponent(int_part.rest)?
 				rest = CharKind.finish_token(exp.rest)?
@@ -156,7 +159,7 @@ parse_decimal = |bytes, sign| {
 	}
 }
 
-parse_exponent : List(U8) -> Try({ exponent : [NoExponent, Exponent({ sign : Number.Sign, digits : Str })], rest : List(U8) }, [Invalid(Str), ..])
+parse_exponent : List(U8) -> Try({ exponent : [NoExponent, Exponent({ sign : Number.Sign, digits : Str })], rest : List(U8) }, [Refused(Refusal.Refusal), ..])
 parse_exponent = |bytes| match bytes {
 	[e, .. as more] if e == 'e' or e == 'E' => {
 		(sign, after_sign) = match more {
@@ -166,7 +169,7 @@ parse_exponent = |bytes| match bytes {
 		}
 		found = take_decimal_digits(after_sign)
 		if List.is_empty(found.digits) {
-			Err(Invalid("expected exponent digits"))
+			Err(Refused(ExponentNeedsDigit))
 		} else {
 			Ok({ exponent: Exponent({ sign: sign, digits: Str.from_utf8_lossy(found.digits) }), rest: found.rest })
 		}

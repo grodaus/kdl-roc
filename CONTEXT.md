@@ -4,8 +4,8 @@ The KDL document language as a pure Roc package: bytes in, a Document out, and a
 Document back to bytes. Most terms here are the KDL spec's own words and are not
 kdl-roc's to change; where the code shortens one (`arg` for the spec's
 "argument"), the short form is the term and the spec's is noted. Canonical form,
-CharKind, Cursor, Spelling and Number are terms below and also the modules that
-own them; a consumer imports Kdl to read and Canonical to write.
+CharKind, Cursor, Spelling, Number and Refusal are terms below and also the
+modules that own them; a consumer imports Kdl to read and Canonical to write.
 
 ## Language
 
@@ -76,9 +76,11 @@ spelling back.
 _Avoid_: string (the word names both this and the Text Body), quoting, syntax.
 
 **Refusal**:
-One way a source text is not KDL. A Refusal is an answer — the Corpus records
-inputs whose only correct outcome is one.
-_Avoid_: error, failure, invalid (the current tag's name, which says nothing).
+One way a source text is not KDL, named by a tag of its own. A Refusal is an
+answer — the Corpus records inputs whose only correct outcome is one. Every one
+a scanner can give is enumerated in the Refusal module, which also owns the
+sentence each reads as; a caller matches the tag and never the sentence.
+_Avoid_: error, failure, invalid.
 
 **Slashdash**:
 The spec's `/-`, which discards the Entry, Node, or children block after it. The
@@ -147,8 +149,3 @@ _Avoid_: test, example, sample.
 > **Domain expert:** No. The spec says the last one wins, so it is one **Prop**
 > and the Document is fine. A **Refusal** is a text that is not KDL at all. Two
 > Props with one key is KDL that says something twice.
-
-## Flagged ambiguities
-
-- `Invalid(Str)` is one tag carrying twenty-five sentences, so a **Refusal** has
-  no identity a test can name. Unresolved.
