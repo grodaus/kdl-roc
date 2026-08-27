@@ -51,12 +51,12 @@ parse_bare_identifier = |bytes| {
 		Err(Invalid("expected an identifier"))
 	} else {
 		go : List(U8), List(U8) -> { name : List(U8), rest : List(U8) }
-		go = |acc, remaining| match CharKind.scan(remaining).kind {
-			Ident => {
-				len = CharKind.scan(remaining).len
-				go(List.concat(acc, List.take_first(remaining, len)), List.drop_first(remaining, len))
+		go = |acc, remaining| {
+			info = CharKind.scan(remaining)
+			match info.kind {
+				Ident => go(List.concat(acc, List.take_first(remaining, info.len)), List.drop_first(remaining, info.len))
+				_ => { name: acc, rest: remaining }
 			}
-			_ => { name: acc, rest: remaining }
 		}
 		found = go([], bytes)
 		name = Str.from_utf8_lossy(found.name)
@@ -212,9 +212,12 @@ resolve_ws_escapes = |bytes| {
 }
 
 skip_ws_or_nl_run : List(U8) -> List(U8)
-skip_ws_or_nl_run = |bytes| match CharKind.scan(bytes).kind {
-	Ws | Nl => skip_ws_or_nl_run(List.drop_first(bytes, CharKind.scan(bytes).len))
-	_ => bytes
+skip_ws_or_nl_run = |bytes| {
+	info = CharKind.scan(bytes)
+	match info.kind {
+		Ws | Nl => skip_ws_or_nl_run(List.drop_first(bytes, info.len))
+		_ => bytes
+	}
 }
 
 is_ws_or_nl_start : List(U8) -> Bool
@@ -224,13 +227,15 @@ is_ws_or_nl_start = |bytes| match CharKind.scan(bytes).kind {
 }
 
 take_ws_or_nl_run : List(U8) -> { taken : List(U8), rest : List(U8) }
-take_ws_or_nl_run = |bytes| match CharKind.scan(bytes).kind {
-	Ws | Nl => {
-		len = CharKind.scan(bytes).len
-		found = take_ws_or_nl_run(List.drop_first(bytes, len))
-		{ taken: List.concat(List.take_first(bytes, len), found.taken), rest: found.rest }
+take_ws_or_nl_run = |bytes| {
+	info = CharKind.scan(bytes)
+	match info.kind {
+		Ws | Nl => {
+			found = take_ws_or_nl_run(List.drop_first(bytes, info.len))
+			{ taken: List.concat(List.take_first(bytes, info.len), found.taken), rest: found.rest }
+		}
+		_ => { taken: [], rest: bytes }
 	}
-	_ => { taken: [], rest: bytes }
 }
 
 # The `}` closing a `\u{...}`. Its absence is refused here rather than left to
@@ -265,9 +270,12 @@ find_closing_quotes = |bytes, quote_count| {
 is_all_ws : List(U8) -> Bool
 is_all_ws = |bytes| match bytes {
 	[] => Bool.True
-	_ => match CharKind.scan(bytes).kind {
-		Ws => is_all_ws(List.drop_first(bytes, CharKind.scan(bytes).len))
-		_ => Bool.False
+	_ => {
+		info = CharKind.scan(bytes)
+		match info.kind {
+			Ws => is_all_ws(List.drop_first(bytes, info.len))
+			_ => Bool.False
+		}
 	}
 }
 
@@ -318,10 +326,11 @@ join_with_newline = |lines| match lines {
 parse_multiline_quoted : List(U8) -> Try({ value : Str, rest : List(U8) }, [Invalid(Str), ..])
 parse_multiline_quoted = |bytes| {
 	after_open = List.drop_first(bytes, 3)
-	if CharKind.scan(after_open).kind != Nl {
+	opener = CharKind.scan(after_open)
+	if opener.kind != Nl {
 		Err(Invalid("a multi-line string must start with a newline after \"\"\""))
 	} else {
-		body_start = List.drop_first(after_open, CharKind.scan(after_open).len)
+		body_start = List.drop_first(after_open, opener.len)
 		found = find_closing_quotes(body_start, 3)?
 		resolved = resolve_ws_escapes(found.body)?
 		dedented = dedent_lines(resolved)?
@@ -344,10 +353,11 @@ parse_raw_string = |bytes| {
 	match after_hashes {
 		['"', '"', '"', .. as more] => {
 			after_open = more
-			if CharKind.scan(after_open).kind != Nl {
+			opener = CharKind.scan(after_open)
+			if opener.kind != Nl {
 				Err(Invalid("a multi-line raw string must start with a newline"))
 			} else {
-				body_start = List.drop_first(after_open, CharKind.scan(after_open).len)
+				body_start = List.drop_first(after_open, opener.len)
 				closer = List.concat(['"', '"', '"'], List.repeat('#', hashes))
 				found = find_closing_raw(body_start, closer, Bool.True)?
 				dedented = dedent_lines(found.body)?
@@ -384,13 +394,15 @@ find_closing_raw = |bytes, closer, multiline| {
 }
 
 consumes_as_identifier : List(U8) -> Bool
-consumes_as_identifier = |bytes| match CharKind.scan(bytes).kind {
-	Ident => {
-		len = CharKind.scan(bytes).len
-		rest = List.drop_first(bytes, len)
-		List.is_empty(rest) or consumes_as_identifier(rest)
+consumes_as_identifier = |bytes| {
+	info = CharKind.scan(bytes)
+	match info.kind {
+		Ident => {
+			rest = List.drop_first(bytes, info.len)
+			List.is_empty(rest) or consumes_as_identifier(rest)
+		}
+		_ => Bool.False
 	}
-	_ => Bool.False
 }
 
 is_bare_printable : Str -> Bool
