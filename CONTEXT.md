@@ -11,9 +11,9 @@ a consumer imports only Kdl.
 
 **Document**:
 Every Node a source text holds, in the order it holds them. What `parse`
-answers with and what `print` accepts. Two Documents cannot be compared with
-`==`: a Document holds Nodes, Node is nominal, and it carries no `is_eq`. Read
-one through `print` or match on it.
+answers with and what `print` accepts. Two Documents compare with `==` — Node
+derives `is_eq` — so a test may assert the shape `parse` answered with instead of
+its Canonical form.
 _Avoid_: tree, AST, root.
 
 **Node**:

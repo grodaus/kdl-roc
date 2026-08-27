@@ -22,6 +22,8 @@ Kdl :: [].{
 		args : List(Value),
 		props : List(Prop),
 		children : List(Node),
+	}.{
+		is_eq : _
 	}
 
 	Prop : { key : Str, value : Value }
@@ -473,9 +475,6 @@ print_node = |node, depth| {
 # never passes through the multi-line string's whitespace-escape pass. These say
 # what the corpus cannot.
 
-# `Document` holds `Node`, which is nominal and carries no `is_eq`, so a parse
-# result is read through `print` or matched on — never compared with `==`.
-
 # The escape's `}` is missing, so the brace scan has no answer to give.
 expect match Kdl.parse("node \"\"\"\n\\u{41\n\"\"\"\n") {
 	Err(Invalid(reason)) => reason == "unterminated unicode escape"
@@ -496,3 +495,56 @@ expect match Kdl.parse("node \"\"\"\n\\u{41}\n\"\"\"\n") {
 	Ok(document) => Kdl.print(document) == "node A\n"
 	Err(_) => Bool.False
 }
+
+# ---------------------------------------------------------------
+# What a Document is, rather than what it prints. The Canonical form sorts,
+# dedupes, and drops what a Slashdash discarded, so a round-trip cannot tell a
+# parse that got the shape right from one whose mistake the printer undoes.
+# ---------------------------------------------------------------
+
+untyped : Kdl.Body -> Kdl.Value
+untyped = |body| { ty: Untyped, body: body }
+
+plain : Str, List(Kdl.Value), List(Kdl.Prop) -> Kdl.Node
+plain = |name, args, props| Node.{ ty: Untyped, name: name, args: args, props: props, children: [] }
+
+# The Slashdash takes the Arg after it and nothing else, so the surviving Args
+# are the first and the third. Printing shows two Args either way.
+expect Kdl.parse("node 1 /-2 3\n") == Ok([plain("node", [untyped(Integer(1)), untyped(Integer(3))], [])])
+
+# Source order, undeduped: canonicalization sorts by key and keeps the last of a
+# repeated one, so `b=1 a=2 b=3` prints as `a=2 b=3` no matter which of the
+# three the parser kept or in which order.
+expect Kdl.parse("node b=1 a=2 b=3\n")
+	==
+	Ok([
+		plain(
+			"node",
+			[],
+			[
+				{ key: "b", value: untyped(Integer(1)) },
+				{ key: "a", value: untyped(Integer(2)) },
+				{ key: "b", value: untyped(Integer(3)) },
+			],
+		),
+	])
+
+# A Node, an Arg, and a Prop's Value each carry their own Annotation; the one on
+# `k=(d)2` belongs to the Value, never to the key.
+expect Kdl.parse("(a)node (c)1 k=(d)2\n")
+	==
+	Ok([
+		Node.{
+			ty: Typed("a"),
+			name: "node",
+			args: [{ ty: Typed("c"), body: Integer(1) }],
+			props: [{ key: "k", value: { ty: Typed("d"), body: Integer(2) } }],
+			children: [],
+		},
+	])
+
+# A Slashdashed children block is parsed and thrown away, so the Node keeps the
+# real one — and a Node with an empty block has no children to distinguish it
+# from a Node with no block at all.
+expect Kdl.parse("node /-{ a } { b }\n") == Ok([Node.{ ty: Untyped, name: "node", args: [], props: [], children: [plain("b", [], [])] }])
+expect Kdl.parse("node {}\n") == Ok([plain("node", [], [])])
