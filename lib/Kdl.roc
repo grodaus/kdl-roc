@@ -2,6 +2,8 @@
 # parser by: reading a source document, and printing one back as the canonical
 # form that corpus records.
 
+import unicode.Scalar
+
 Kdl :: [].{
 	Document : List(Node)
 
@@ -46,11 +48,11 @@ Kdl :: [].{
 	CharKind : [Struct(U8), Ws, Nl, Bad, Ident, Eof]
 
 	is_digit : U8 -> Bool
-	is_digit = |b| b >= 0x30 and b <= 0x39
+	is_digit = |b| b >= '0' and b <= '9'
 
 	is_structural_byte : U8 -> Bool
 	is_structural_byte = |b| match b {
-		0x28 | 0x29 | 0x7b | 0x7d | 0x5b | 0x5d | 0x2f | 0x5c | 0x22 | 0x23 | 0x3b | 0x3d => Bool.True
+		'(' | ')' | '{' | '}' | '[' | ']' | '/' | '\\' | '"' | '#' | ';' | '=' => Bool.True
 		_ => Bool.False
 	}
 
@@ -91,9 +93,9 @@ Kdl :: [].{
 	scan_char : List(U8) -> { len : U64, kind : CharKind }
 	scan_char = |bytes| match bytes {
 		[] => { len: 0, kind: Eof }
-		[0x0d, 0x0a, ..] => { len: 2, kind: Nl }
-		[0x0a, ..] | [0x0b, ..] | [0x0c, ..] | [0x0d, ..] => { len: 1, kind: Nl }
-		[0x09, ..] | [0x20, ..] => { len: 1, kind: Ws }
+		['\r', '\n', ..] => { len: 2, kind: Nl }
+		['\n', ..] | [0x0b, ..] | [0x0c, ..] | ['\r', ..] => { len: 1, kind: Nl }
+		['\t', ..] | [' ', ..] => { len: 1, kind: Ws }
 		[b, ..] if b <= 0x08 or (b >= 0x0e and b <= 0x1f) or b == 0x7f => { len: 1, kind: Bad }
 		[b, ..] if is_structural_byte(b) => { len: 1, kind: Struct(b) }
 		[b, ..] if b < 0x80 => { len: 1, kind: Ident }
@@ -133,12 +135,12 @@ Kdl :: [].{
 		go : List(U8), U64 -> Try(List(U8), [Invalid(Str), ..])
 		go = |rest, depth| match rest {
 			[] => Err(Invalid("unterminated block comment"))
-			[0x2a, 0x2f, .. as more] => if depth == 1 {
+			['*', '/', .. as more] => if depth == 1 {
 				Ok(more)
 			} else {
 				go(more, depth - 1)
 			}
-			[0x2f, 0x2a, .. as more] => go(more, depth + 1)
+			['/', '*', .. as more] => go(more, depth + 1)
 			[_, .. as more] => go(more, depth)
 		}
 		go(drop(bytes, 2), 1)
@@ -151,8 +153,8 @@ Kdl :: [].{
 		go : List(U8) -> List(U8)
 		go = |rest| match rest {
 			[] => []
-			[0x0d, 0x0a, .. as more] => more
-			[0x0a, .. as more] | [0x0b, .. as more] | [0x0c, .. as more] | [0x0d, .. as more] => more
+			['\r', '\n', .. as more] => more
+			['\n', .. as more] | [0x0b, .. as more] | [0x0c, .. as more] | ['\r', .. as more] => more
 			[_, .. as more] => go(more)
 		}
 		go(drop(bytes, 2))
@@ -163,7 +165,7 @@ Kdl :: [].{
 	skip_ws_star = |bytes| match scan_char(bytes).kind {
 		Ws => skip_ws_star(drop(bytes, scan_char(bytes).len))
 		_ =>
-			if starts_with(bytes, [0x2f, 0x2a]) {
+			if starts_with(bytes, ['/', '*']) {
 				rest = parse_multiline_comment(bytes)?
 				skip_ws_star(rest)
 			} else {
@@ -177,7 +179,7 @@ Kdl :: [].{
 		after_ws = skip_ws_star(drop(bytes, 1))?
 		match after_ws {
 			[] => Ok([])
-			[0x2f, 0x2f, ..] => Ok(parse_single_line_comment(after_ws))
+			['/', '/', ..] => Ok(parse_single_line_comment(after_ws))
 			_ => match scan_char(after_ws).kind {
 				Nl => Ok(drop(after_ws, scan_char(after_ws).len))
 				_ => Err(Invalid("line continuation must end in a comment, newline, or eof"))
@@ -190,10 +192,10 @@ Kdl :: [].{
 	skip_node_space_star = |bytes| match scan_char(bytes).kind {
 		Ws => skip_node_space_star(drop(bytes, scan_char(bytes).len))
 		_ =>
-			if starts_with(bytes, [0x2f, 0x2a]) {
+			if starts_with(bytes, ['/', '*']) {
 				rest = parse_multiline_comment(bytes)?
 				skip_node_space_star(rest)
-			} else if starts_with(bytes, [0x5c]) {
+			} else if starts_with(bytes, ['\\']) {
 				rest = try_escline(bytes)?
 				skip_node_space_star(rest)
 			} else {
@@ -207,12 +209,12 @@ Kdl :: [].{
 		Ws => skip_line_space_star(drop(bytes, scan_char(bytes).len))
 		Nl => skip_line_space_star(drop(bytes, scan_char(bytes).len))
 		_ =>
-			if starts_with(bytes, [0x2f, 0x2a]) {
+			if starts_with(bytes, ['/', '*']) {
 				rest = parse_multiline_comment(bytes)?
 				skip_line_space_star(rest)
-			} else if starts_with(bytes, [0x2f, 0x2f]) {
+			} else if starts_with(bytes, ['/', '/']) {
 				skip_line_space_star(parse_single_line_comment(bytes))
-			} else if starts_with(bytes, [0x5c]) {
+			} else if starts_with(bytes, ['\\']) {
 				rest = try_escline(bytes)?
 				skip_line_space_star(rest)
 			} else {
@@ -223,18 +225,18 @@ Kdl :: [].{
 	at_node_end : List(U8) -> Bool
 	at_node_end = |bytes| match bytes {
 		[] => Bool.True
-		[0x2f, 0x2f, ..] => Bool.True
-		[0x3b, ..] => Bool.True
-		[0x7d, ..] => Bool.True
+		['/', '/', ..] => Bool.True
+		[';', ..] => Bool.True
+		['}', ..] => Bool.True
 		_ => scan_char(bytes).kind == Nl
 	}
 
 	consume_node_terminator : List(U8) -> Try(List(U8), [Invalid(Str), ..])
 	consume_node_terminator = |bytes| match bytes {
 		[] => Ok([])
-		[0x2f, 0x2f, ..] => Ok(parse_single_line_comment(bytes))
-		[0x3b, .. as rest] => Ok(rest)
-		[0x7d, ..] => Ok(bytes)
+		['/', '/', ..] => Ok(parse_single_line_comment(bytes))
+		[';', .. as rest] => Ok(rest)
+		['}', ..] => Ok(bytes)
 		_ => {
 			info = scan_char(bytes)
 			if info.kind == Nl {
@@ -255,8 +257,8 @@ Kdl :: [].{
 	valid_after_token : List(U8) -> Bool
 	valid_after_token = |bytes| match bytes {
 		[] => Bool.True
-		[0x3b, ..] | [0x7d, ..] | [0x7b, ..] | [0x3d, ..] | [0x29, ..] => Bool.True
-		[0x2f, 0x2f, ..] | [0x2f, 0x2a, ..] | [0x2f, 0x2d, ..] | [0x5c, ..] => Bool.True
+		[';', ..] | ['}', ..] | ['{', ..] | ['=', ..] | [')', ..] => Bool.True
+		['/', '/', ..] | ['/', '*', ..] | ['/', '-', ..] | ['\\', ..] => Bool.True
 		_ => match scan_char(bytes).kind {
 			Ws | Nl => Bool.True
 			_ => Bool.False
@@ -282,9 +284,9 @@ Kdl :: [].{
 	bare_identifier_start_ok : List(U8) -> Bool
 	bare_identifier_start_ok = |bytes| match bytes {
 		[b, ..] if is_digit(b) => Bool.False
-		[s, d, ..] if (s == 0x2b or s == 0x2d) and is_digit(d) => Bool.False
-		[s, 0x2e, d, ..] if (s == 0x2b or s == 0x2d) and is_digit(d) => Bool.False
-		[0x2e, d, ..] if is_digit(d) => Bool.False
+		[s, d, ..] if (s == '+' or s == '-') and is_digit(d) => Bool.False
+		[s, '.', d, ..] if (s == '+' or s == '-') and is_digit(d) => Bool.False
+		['.', d, ..] if is_digit(d) => Bool.False
 		_ => match scan_char(bytes).kind {
 			Ident => Bool.True
 			_ => Bool.False
@@ -297,14 +299,14 @@ Kdl :: [].{
 	looks_like_number_start : List(U8) -> Bool
 	looks_like_number_start = |bytes| match bytes {
 		[b, ..] if is_digit(b) => Bool.True
-		[s, d, ..] if (s == 0x2b or s == 0x2d) and is_digit(d) => Bool.True
+		[s, d, ..] if (s == '+' or s == '-') and is_digit(d) => Bool.True
 		_ => Bool.False
 	}
 
 	almost_number_error : List(U8) -> Bool
 	almost_number_error = |bytes| match bytes {
-		[s, 0x2e, d, ..] if (s == 0x2b or s == 0x2d) and is_digit(d) => Bool.True
-		[0x2e, d, ..] if is_digit(d) => Bool.True
+		[s, '.', d, ..] if (s == '+' or s == '-') and is_digit(d) => Bool.True
+		['.', d, ..] if is_digit(d) => Bool.True
 		_ => Bool.False
 	}
 
@@ -332,15 +334,20 @@ Kdl :: [].{
 		}
 	}
 
-	hex_digit_value : U8 -> I128
-	hex_digit_value = |b|
+	# Two widths, one rule: a code point is a U32 and an integer literal is an
+	# I128, and neither should have to convert through the other.
+	hex_digit : U8 -> U32
+	hex_digit = |b|
 		if is_digit(b) {
-			(b - 0x30).to_i128()
-		} else if b >= 0x61 and b <= 0x66 {
-			(b - 0x61).to_i128() + 10
+			(b - '0').to_u32()
+		} else if b >= 'a' and b <= 'f' {
+			(b - 'a').to_u32() + 10
 		} else {
-			(b - 0x41).to_i128() + 10
+			(b - 'A').to_u32() + 10
 		}
+
+	hex_digit_value : U8 -> I128
+	hex_digit_value = |b| hex_digit(b).to_i128()
 
 	# Decodes the escapes shared by quoted and multi-line strings, applied to
 	# a body that (for multi-line strings) has already had its whitespace
@@ -350,24 +357,27 @@ Kdl :: [].{
 		go : List(U8), List(U8) -> Try(List(U8), [Invalid(Str), ..])
 		go = |acc, remaining| match remaining {
 			[] => Ok(acc)
-			[0x5c, 0x6e, .. as more] => go(List.append(acc, 0x0a), more)
-			[0x5c, 0x72, .. as more] => go(List.append(acc, 0x0d), more)
-			[0x5c, 0x74, .. as more] => go(List.append(acc, 0x09), more)
-			[0x5c, 0x5c, .. as more] => go(List.append(acc, 0x5c), more)
-			[0x5c, 0x22, .. as more] => go(List.append(acc, 0x22), more)
-			[0x5c, 0x62, .. as more] => go(List.append(acc, 0x08), more)
-			[0x5c, 0x66, .. as more] => go(List.append(acc, 0x0c), more)
-			[0x5c, 0x73, .. as more] => go(List.append(acc, 0x20), more)
-			[0x5c, 0x75, 0x7b, .. as more] => {
+			['\\', 'n', .. as more] => go(List.append(acc, '\n'), more)
+			['\\', 'r', .. as more] => go(List.append(acc, '\r'), more)
+			['\\', 't', .. as more] => go(List.append(acc, '\t'), more)
+			['\\', '\\', .. as more] => go(List.append(acc, '\\'), more)
+			['\\', '"', .. as more] => go(List.append(acc, '"'), more)
+			['\\', 'b', .. as more] => go(List.append(acc, 0x08), more)
+			['\\', 'f', .. as more] => go(List.append(acc, 0x0c), more)
+			['\\', 's', .. as more] => go(List.append(acc, ' '), more)
+			['\\', 'u', '{', .. as more] => {
 				hex = take_hex_digits(more, 0)
 				match hex {
 					Ok(h) => {
 						rest_after = drop(more, List.len(h.digits) + 1)
-						cp = List.fold(h.digits, 0, |acc2, d| acc2 * 16 + hex_digit_value(d))
-						if cp > 0x10ffff or (cp >= 0xd800 and cp <= 0xdfff) or List.is_empty(h.digits) {
-							Err(Invalid("invalid unicode escape"))
-						} else {
-							go(List.concat(acc, encode_utf8(cp)), rest_after)
+						# `take_hex_digits` caps at six digits, so the fold
+						# cannot leave U32; `Scalar.from_u32` is what rejects
+						# a surrogate or anything above U+10FFFF.
+						cp = List.fold(h.digits, 0.U32, |acc2, d| acc2 * 16 + hex_digit(d))
+						match Scalar.from_u32(cp) {
+							Ok(scalar) if !List.is_empty(h.digits) =>
+								go(List.concat(acc, Scalar.to_utf8(scalar)), rest_after)
+							_ => Err(Invalid("invalid unicode escape"))
 						}
 					}
 					Err(e) => Err(e)
@@ -378,7 +388,7 @@ Kdl :: [].{
 			# multi-line string's body already had this resolved (and
 			# dedented) before reaching here; a single-line quoted string's
 			# has not, so it is handled in this same pass.
-			[0x5c, .. as more] =>
+			['\\', .. as more] =>
 				match scan_char(more).kind {
 					Ws | Nl => go(acc, skip_ws_or_nl_run(more))
 					_ => Err(Invalid("invalid escape sequence"))
@@ -400,42 +410,13 @@ Kdl :: [].{
 					rest = take_hex_digits(more, count + 1)?
 					Ok({ digits: List.prepend(rest.digits, b) })
 				}
-				[0x7d, ..] => Ok({ digits: [] })
+				['}', ..] => Ok({ digits: [] })
 				_ => Err(Invalid("unterminated unicode escape"))
 			}
 		}
 
 	is_hex_digit_byte : U8 -> Bool
-	is_hex_digit_byte = |b| is_digit(b) or (b >= 0x61 and b <= 0x66) or (b >= 0x41 and b <= 0x46)
-
-	to_byte : I128 -> U8
-	to_byte = |n| match n.to_u8_try() {
-		Ok(b) => b
-		Err(_) => 0
-	}
-
-	to_u64 : I128 -> U64
-	to_u64 = |n| match n.to_u64_try() {
-		Ok(u) => u
-		Err(_) => 0
-	}
-
-	encode_utf8 : I128 -> List(U8)
-	encode_utf8 = |cp|
-		if cp < 0x80 {
-			[to_byte(cp)]
-		} else if cp < 0x800 {
-			[to_byte(0xc0 + (cp // 64)), to_byte(0x80 + (cp % 64))]
-		} else if cp < 0x10000 {
-			[to_byte(0xe0 + (cp // 4096)), to_byte(0x80 + ((cp // 64) % 64)), to_byte(0x80 + (cp % 64))]
-		} else {
-			[
-				to_byte(0xf0 + (cp // 262144)),
-				to_byte(0x80 + ((cp // 4096) % 64)),
-				to_byte(0x80 + ((cp // 64) % 64)),
-				to_byte(0x80 + (cp % 64)),
-			]
-		}
+	is_hex_digit_byte = |b| is_digit(b) or (b >= 'a' and b <= 'f') or (b >= 'A' and b <= 'F')
 
 	# Reads a single-line quoted string's raw body up to the closing `"`,
 	# rejecting a literal unescaped newline, and returns the still-encoded
@@ -447,21 +428,21 @@ Kdl :: [].{
 	scan_quoted_body = |bytes| {
 		go : List(U8), List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Invalid(Str), ..])
 		go = |acc, remaining| match remaining {
-			[0x22, .. as more] => Ok({ body: acc, rest: more })
+			['"', .. as more] => Ok({ body: acc, rest: more })
 			[] => Err(Invalid("unterminated string"))
-			[0x5c, 0x75, 0x7b, .. as more] => {
+			['\\', 'u', '{', .. as more] => {
 				hex = take_hex_digits(more, 0)?
-				go(List.concat(List.concat(acc, [0x5c, 0x75, 0x7b]), List.take_first(more, List.len(hex.digits) + 1)), drop(more, List.len(hex.digits) + 1))
+				go(List.concat(List.concat(acc, ['\\', 'u', '{']), List.take_first(more, List.len(hex.digits) + 1)), drop(more, List.len(hex.digits) + 1))
 			}
 			# Escaped whitespace spans a run of one or more literal
 			# whitespace/newline characters, not just the one right after
 			# the backslash — including further literal newlines, which
 			# would otherwise be illegal in a single-line string.
-			[0x5c, .. as more] if is_ws_or_nl_start(more) => {
+			['\\', .. as more] if is_ws_or_nl_start(more) => {
 				run = take_ws_or_nl_run(more)
-				go(List.concat(List.concat(acc, [0x5c]), run.taken), run.rest)
+				go(List.concat(List.concat(acc, ['\\']), run.taken), run.rest)
 			}
-			[0x5c, b, .. as more] => go(List.concat(acc, [0x5c, b]), more)
+			['\\', b, .. as more] => go(List.concat(acc, ['\\', b]), more)
 			[_, ..] => {
 				info = scan_char(remaining)
 				if info.kind == Nl or info.kind == Bad {
@@ -486,23 +467,27 @@ Kdl :: [].{
 	# whitespace/newline characters) from a multi-line string's raw body,
 	# leaving every other escape untouched for `decode_escapes` to resolve
 	# later, per the spec's required order.
-	resolve_ws_escapes : List(U8) -> List(U8)
+	resolve_ws_escapes : List(U8) -> Try(List(U8), [Invalid(Str), ..])
 	resolve_ws_escapes = |bytes| {
-		go : List(U8), List(U8) -> List(U8)
+		go : List(U8), List(U8) -> Try(List(U8), [Invalid(Str), ..])
 		go = |acc, remaining| match remaining {
-			[] => acc
-			[0x5c, .. as more] => {
+			[] => Ok(acc)
+			['\\', .. as more] => {
 				info = scan_char(more)
 				if info.kind == Ws or info.kind == Nl {
 					go(acc, skip_ws_or_nl_run(more))
 				} else {
 					match more {
-						[0x75, 0x7b, .. as after] => {
-							end = find_brace(after)
-							go(List.concat(List.concat(acc, [0x5c, 0x75, 0x7b]), List.take_first(after, end + 1)), drop(after, end + 1))
+						# Copied through whole rather than byte by byte: a `\`
+						# between the braces must not read as a whitespace
+						# escape, which would let `\u{4\<newline>1}` decode as
+						# `A` instead of earning the refusal it does.
+						['u', '{', .. as after] => {
+							end = find_brace(after)?
+							go(List.concat(List.concat(acc, ['\\', 'u', '{']), List.take_first(after, end + 1)), drop(after, end + 1))
 						}
-						[b, .. as after] => go(List.concat(acc, [0x5c, b]), after)
-						[] => List.append(acc, 0x5c)
+						[b, .. as after] => go(List.concat(acc, ['\\', b]), after)
+						[] => Ok(List.append(acc, '\\'))
 					}
 				}
 			}
@@ -533,11 +518,14 @@ Kdl :: [].{
 		_ => { taken: [], rest: bytes }
 	}
 
-	find_brace : List(U8) -> U64
+	# The `}` closing a `\u{...}`. Its absence is refused here rather than left
+	# to `decode_escapes`: answering with the body's own length would have this
+	# pass copy the whole remainder through as if it were the escape's content.
+	find_brace : List(U8) -> Try(U64, [Invalid(Str), ..])
 	find_brace = |bytes| match bytes {
-		[0x7d, ..] => 0
-		[_, .. as more] => 1 + find_brace(more)
-		[] => 0
+		['}', ..] => Ok(0)
+		[_, .. as more] => Ok(1 + find_brace(more)?)
+		[] => Err(Invalid("unterminated unicode escape"))
 	}
 
 	# Finds the first raw occurrence of a run of `quote_count` `"` bytes, not
@@ -548,8 +536,8 @@ Kdl :: [].{
 		go : List(U8), List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Invalid(Str), ..])
 		go = |acc, remaining| match remaining {
 			[] => Err(Invalid("unterminated multi-line string"))
-			[0x5c, b, .. as more] => go(List.concat(acc, [0x5c, b]), more)
-			[0x22, ..] if starts_with(remaining, List.repeat(0x22, quote_count)) =>
+			['\\', b, .. as more] => go(List.concat(acc, ['\\', b]), more)
+			['"', ..] if starts_with(remaining, List.repeat('"', quote_count)) =>
 				Ok({ body: acc, rest: drop(remaining, quote_count) })
 			[b, .. as more] => go(List.append(acc, b), more)
 		}
@@ -568,24 +556,16 @@ Kdl :: [].{
 		}
 	}
 
-	# Splits a multi-line string's whitespace-escape-resolved body into
-	# lines, checks the final line is whitespace-only (the dedent prefix),
-	# and strips that prefix from every other, non-blank line.
+	# Checks a multi-line string's last line is whitespace only — that is the
+	# dedent prefix — and strips it from every other, non-blank line.
 	dedent_lines : List(U8) -> Try(List(U8), [Invalid(Str), ..])
 	dedent_lines = |resolved| {
-		lines = split_lines(resolved)
-		n = List.len(lines)
-		if n == 0 {
-			Ok([])
+		split = split_lines(resolved)
+		if Bool.not(is_all_ws(split.last)) {
+			Err(Invalid("multi-line string's final line must be whitespace only"))
 		} else {
-			prefix = List.get(lines, n - 1) ? |_| Invalid("unreachable")
-			if Bool.not(is_all_ws(prefix)) {
-				Err(Invalid("multi-line string's final line must be whitespace only"))
-			} else {
-				content_lines = List.take_first(lines, n - 1)
-				stripped = List.map_try(content_lines, |line| strip_prefix_line(line, prefix))?
-				Ok(join_with_newline(stripped))
-			}
+			stripped = List.map_try(split.content, |line| strip_prefix_line(line, split.last))?
+			Ok(join_with_newline(stripped))
 		}
 	}
 
@@ -599,12 +579,15 @@ Kdl :: [].{
 			Err(Invalid("multi-line string line does not match the closing indentation"))
 		}
 
-	split_lines : List(U8) -> List(List(U8))
+	# Splitting on newlines always yields a last line, empty input included, so
+	# it is held apart from the rest: a multi-line string's closing indentation
+	# is that line, and there is no document in which it is absent.
+	split_lines : List(U8) -> { content : List(List(U8)), last : List(U8) }
 	split_lines = |bytes| {
-		go : List(U8), List(U8), List(List(U8)) -> List(List(U8))
+		go : List(U8), List(U8), List(List(U8)) -> { content : List(List(U8)), last : List(U8) }
 		go = |acc, remaining, lines| match remaining {
-			[] => List.append(lines, acc)
-			[0x0a, .. as more] => go([], more, List.append(lines, acc))
+			[] => { content: lines, last: acc }
+			['\n', .. as more] => go([], more, List.append(lines, acc))
 			[b, .. as more] => go(List.append(acc, b), more, lines)
 		}
 		go([], bytes, [])
@@ -614,7 +597,7 @@ Kdl :: [].{
 	join_with_newline = |lines| match lines {
 		[] => []
 		[only] => only
-		[first, .. as rest] => List.concat(List.concat(first, [0x0a]), join_with_newline(rest))
+		[first, .. as rest] => List.concat(List.concat(first, ['\n']), join_with_newline(rest))
 	}
 
 	parse_multiline_quoted : List(U8) -> Try({ value : Str, rest : List(U8) }, [Invalid(Str), ..])
@@ -625,7 +608,7 @@ Kdl :: [].{
 		} else {
 			body_start = drop(after_open, scan_char(after_open).len)
 			found = find_closing_quotes(body_start, 3)?
-			resolved = resolve_ws_escapes(found.body)
+			resolved = resolve_ws_escapes(found.body)?
 			dedented = dedent_lines(resolved)?
 			value = decode_escapes(dedented)?
 			rest = finish_token(found.rest)?
@@ -635,7 +618,7 @@ Kdl :: [].{
 
 	count_leading_hashes : List(U8) -> U64
 	count_leading_hashes = |bytes| match bytes {
-		[0x23, .. as more] => 1 + count_leading_hashes(more)
+		['#', .. as more] => 1 + count_leading_hashes(more)
 		_ => 0
 	}
 
@@ -644,21 +627,21 @@ Kdl :: [].{
 		hashes = count_leading_hashes(bytes)
 		after_hashes = drop(bytes, hashes)
 		match after_hashes {
-			[0x22, 0x22, 0x22, .. as more] => {
+			['"', '"', '"', .. as more] => {
 				after_open = more
 				if scan_char(after_open).kind != Nl {
 					Err(Invalid("a multi-line raw string must start with a newline"))
 				} else {
 					body_start = drop(after_open, scan_char(after_open).len)
-					closer = List.concat([0x22, 0x22, 0x22], List.repeat(0x23, hashes))
+					closer = List.concat(['"', '"', '"'], List.repeat('#', hashes))
 					found = find_closing_raw(body_start, closer, Bool.True)?
 					dedented = dedent_lines(found.body)?
 					rest = finish_token(found.rest)?
 					Ok({ value: Str.from_utf8_lossy(dedented), rest: rest })
 				}
 			}
-			[0x22, .. as more] => {
-				closer = List.concat([0x22], List.repeat(0x23, hashes))
+			['"', .. as more] => {
+				closer = List.concat(['"'], List.repeat('#', hashes))
 				found = find_closing_raw(more, closer, Bool.False)?
 				rest = finish_token(found.rest)?
 				Ok({ value: Str.from_utf8_lossy(found.body), rest: rest })
@@ -674,7 +657,7 @@ Kdl :: [].{
 		go : List(U8), List(U8) -> Try({ body : List(U8), rest : List(U8) }, [Invalid(Str), ..])
 		go = |acc, remaining| match remaining {
 			[] => Err(Invalid("unterminated raw string"))
-			[0x22, ..] if starts_with(remaining, closer) => Ok({ body: acc, rest: drop(remaining, List.len(closer)) })
+			['"', ..] if starts_with(remaining, closer) => Ok({ body: acc, rest: drop(remaining, List.len(closer)) })
 			[b, .. as more] =>
 				if Bool.not(multiline) and scan_char(remaining).kind == Nl {
 					Err(Invalid("a single-line raw string cannot contain a literal newline"))
@@ -689,9 +672,9 @@ Kdl :: [].{
 	# content. Never a number or a keyword — those are `Value`-only.
 	parse_string : List(U8) -> Try({ value : Str, rest : List(U8) }, [Invalid(Str), ..])
 	parse_string = |bytes| match bytes {
-		[0x22, 0x22, 0x22, ..] => parse_multiline_quoted(bytes)
-		[0x22, ..] => parse_single_line_quoted(bytes)
-		[0x23, ..] => parse_raw_string(bytes)
+		['"', '"', '"', ..] => parse_multiline_quoted(bytes)
+		['"', ..] => parse_single_line_quoted(bytes)
+		['#', ..] => parse_raw_string(bytes)
 		_ => parse_bare_identifier(bytes)
 	}
 
@@ -701,8 +684,8 @@ Kdl :: [].{
 
 	valid_radix_digit : U8, I128 -> Bool
 	valid_radix_digit = |b, radix| match radix {
-		2 => b == 0x30 or b == 0x31
-		8 => b >= 0x30 and b <= 0x37
+		2 => b == '0' or b == '1'
+		8 => b >= '0' and b <= '7'
 		16 => is_hex_digit_byte(b)
 		_ => Bool.False
 	}
@@ -712,7 +695,7 @@ Kdl :: [].{
 	take_radix_digits : List(U8), I128, I128 -> { value : I128, rest : List(U8) }
 	take_radix_digits = |bytes, radix, acc| match bytes {
 		[b, .. as more] if valid_radix_digit(b, radix) => take_radix_digits(more, radix, acc * radix + hex_digit_value(b))
-		[0x5f, .. as more] => take_radix_digits(more, radix, acc)
+		['_', .. as more] => take_radix_digits(more, radix, acc)
 		_ => { value: acc, rest: bytes }
 	}
 
@@ -738,7 +721,7 @@ Kdl :: [].{
 		go : List(U8), List(U8) -> { digits : List(U8), rest : List(U8) }
 		go = |acc, remaining| match remaining {
 			[b, .. as more] if is_digit(b) => go(List.append(acc, b), more)
-			[0x5f, .. as more] => go(acc, more)
+			['_', .. as more] => go(acc, more)
 			_ => { digits: acc, rest: remaining }
 		}
 		go([], bytes)
@@ -746,7 +729,7 @@ Kdl :: [].{
 
 	strip_leading_zeros : List(U8) -> List(U8)
 	strip_leading_zeros = |digits| match digits {
-		[0x30, .. as more] if Bool.not(List.is_empty(more)) => strip_leading_zeros(more)
+		['0', .. as more] if Bool.not(List.is_empty(more)) => strip_leading_zeros(more)
 		_ => digits
 	}
 
@@ -757,11 +740,11 @@ Kdl :: [].{
 			Err(Invalid("expected a digit"))
 		} else {
 			match int_part.rest {
-				[0x2e, d, .. as more] if is_digit(d) => {
+				['.', d, .. as more] if is_digit(d) => {
 					frac = take_decimal_digits(List.prepend(more, d))
 					after_frac = frac.rest
 					match after_frac {
-						[e, .. as more2] if e == 0x65 or e == 0x45 => {
+						[e, .. as more2] if e == 'e' or e == 'E' => {
 							exp = parse_exponent(more2)?
 							rest = finish_token(exp.rest)?
 							text = "${sign_text(negative)}${str_digits(strip_leading_zeros(int_part.digits))}.${str_digits(frac.digits)}E${exp.text}"
@@ -774,8 +757,8 @@ Kdl :: [].{
 						}
 					}
 				}
-				[0x2e, ..] => Err(Invalid("a fraction needs a digit after the decimal point"))
-				[e, .. as more2] if e == 0x65 or e == 0x45 => {
+				['.', ..] => Err(Invalid("a fraction needs a digit after the decimal point"))
+				[e, .. as more2] if e == 'e' or e == 'E' => {
 					exp = parse_exponent(more2)?
 					rest = finish_token(exp.rest)?
 					text = "${sign_text(negative)}${str_digits(strip_leading_zeros(int_part.digits))}E${exp.text}"
@@ -784,7 +767,7 @@ Kdl :: [].{
 				_ => {
 					rest = finish_token(int_part.rest)?
 					digits = strip_leading_zeros(int_part.digits)
-					value = List.fold(digits, 0, |acc, b| acc * 10 + (b - 0x30).to_i128())
+					value = List.fold(digits, 0, |acc, b| acc * 10 + (b - '0').to_i128())
 					Ok({
 						body: Integer(
 							if negative {
@@ -817,8 +800,8 @@ Kdl :: [].{
 	parse_exponent : List(U8) -> Try({ text : Str, rest : List(U8) }, [Invalid(Str), ..])
 	parse_exponent = |bytes| {
 		(neg, after_sign) = match bytes {
-			[0x2b, .. as more] => (Bool.False, more)
-			[0x2d, .. as more] => (Bool.True, more)
+			['+', .. as more] => (Bool.False, more)
+			['-', .. as more] => (Bool.True, more)
 			_ => (Bool.False, bytes)
 		}
 		digits = take_decimal_digits(after_sign)
@@ -839,14 +822,14 @@ Kdl :: [].{
 	parse_number : List(U8) -> Try({ body : Body, rest : List(U8) }, [Invalid(Str), ..])
 	parse_number = |bytes| {
 		(negative, unsigned) = match bytes {
-			[0x2b, .. as more] => (Bool.False, more)
-			[0x2d, .. as more] => (Bool.True, more)
+			['+', .. as more] => (Bool.False, more)
+			['-', .. as more] => (Bool.True, more)
 			_ => (Bool.False, bytes)
 		}
 		match unsigned {
-			[0x30, 0x78, .. as more] => parse_radix_number(more, 16, negative)
-			[0x30, 0x6f, .. as more] => parse_radix_number(more, 8, negative)
-			[0x30, 0x62, .. as more] => parse_radix_number(more, 2, negative)
+			['0', 'x', .. as more] => parse_radix_number(more, 16, negative)
+			['0', 'o', .. as more] => parse_radix_number(more, 8, negative)
+			['0', 'b', .. as more] => parse_radix_number(more, 2, negative)
 			_ => parse_decimal_number(unsigned, negative)
 		}
 	}
@@ -865,7 +848,7 @@ Kdl :: [].{
 	# back to a raw string, since `#"..."#` also opens with `#`.
 	parse_hash_value : List(U8) -> Try({ body : Body, rest : List(U8) }, [Invalid(Str), ..])
 	parse_hash_value = |bytes| {
-		matched = List.first(List.keep_if(keyword_bodies, |kw| starts_with(bytes, List.concat([0x23], kw.word.to_utf8()))))
+		matched = List.first(List.keep_if(keyword_bodies, |kw| starts_with(bytes, List.concat(['#'], kw.word.to_utf8()))))
 		match matched {
 			Ok(kw) => {
 				rest = finish_token(drop(bytes, 1 + List.len(kw.word.to_utf8())))?
@@ -880,12 +863,12 @@ Kdl :: [].{
 
 	parse_type_annotation : List(U8) -> Try({ ann : Annotation, rest : List(U8) }, [Invalid(Str), ..])
 	parse_type_annotation = |bytes| match bytes {
-		[0x28, .. as more] => {
+		['(', .. as more] => {
 			after_ws = skip_ws_star(more)?
 			found = parse_string(after_ws)?
 			after_ws2 = skip_ws_star(found.rest)?
 			match after_ws2 {
-				[0x29, .. as rest] => Ok({ ann: Typed(found.value), rest: rest })
+				[')', .. as rest] => Ok({ ann: Typed(found.value), rest: rest })
 				_ => Err(Invalid("expected ) to close a type annotation"))
 			}
 		}
@@ -894,8 +877,8 @@ Kdl :: [].{
 
 	parse_body : List(U8) -> Try({ body : Body, rest : List(U8) }, [Invalid(Str), ..])
 	parse_body = |bytes| match bytes {
-		[0x23, ..] => parse_hash_value(bytes)
-		[0x22, ..] => {
+		['#', ..] => parse_hash_value(bytes)
+		['"', ..] => {
 			s = parse_string(bytes)?
 			Ok({ body: Text(s.value), rest: s.rest })
 		}
@@ -926,11 +909,11 @@ Kdl :: [].{
 
 	parse_prop_or_arg : List(U8) -> Try({ kind : EntryKind, rest : List(U8) }, [Invalid(Str), ..])
 	parse_prop_or_arg = |bytes| match bytes {
-		[0x28, ..] => {
+		['(', ..] => {
 			v = parse_value(bytes)?
 			Ok({ kind: ArgEntry(v.value), rest: v.rest })
 		}
-		_ if looks_like_number_start(bytes) or starts_with(bytes, [0x23]) => {
+		_ if looks_like_number_start(bytes) or starts_with(bytes, ['#']) => {
 			v = parse_value(bytes)?
 			Ok({ kind: ArgEntry(v.value), rest: v.rest })
 		}
@@ -938,7 +921,7 @@ Kdl :: [].{
 			key = parse_string(bytes)?
 			after_ws = skip_node_space_star(key.rest)?
 			match after_ws {
-				[0x3d, .. as more] => {
+				['=', .. as more] => {
 					after_ws2 = skip_node_space_star(more)?
 					v = parse_value(after_ws2)?
 					Ok({ kind: PropEntry({ key: key.value, value: v.value }), rest: v.rest })
@@ -953,7 +936,7 @@ Kdl :: [].{
 	parse_base_node : List(U8) -> Try({ outcome : NodeOutcome, rest : List(U8) }, [Invalid(Str), ..])
 	parse_base_node = |bytes| {
 		(slashdashed, after_dash) =
-			if starts_with(bytes, [0x2f, 0x2d]) {
+			if starts_with(bytes, ['/', '-']) {
 				(Bool.True, bytes)
 			} else {
 				(Bool.False, bytes)
@@ -985,11 +968,11 @@ Kdl :: [].{
 	parse_entries : List(U8), List(Value), List(Prop) -> Try({ args : List(Value), props : List(Prop), rest : List(U8) }, [Invalid(Str), ..])
 	parse_entries = |bytes, args, props| {
 		after_space = skip_node_space_star(bytes)?
-		if at_node_end(after_space) or starts_with(after_space, [0x7b]) {
+		if at_node_end(after_space) or starts_with(after_space, ['{']) {
 			Ok({ args: args, props: props, rest: after_space })
-		} else if starts_with(after_space, [0x2f, 0x2d]) {
+		} else if starts_with(after_space, ['/', '-']) {
 			after_dash = skip_line_space_star(drop(after_space, 2))?
-			if starts_with(after_dash, [0x7b]) {
+			if starts_with(after_dash, ['{']) {
 				Ok({ args: args, props: props, rest: after_space })
 			} else {
 				found = parse_prop_or_arg(after_dash)?
@@ -1009,15 +992,15 @@ Kdl :: [].{
 		after_space = skip_node_space_star(bytes)?
 		if at_node_end(after_space) {
 			Ok({ children: children, rest: after_space })
-		} else if starts_with(after_space, [0x2f, 0x2d]) {
+		} else if starts_with(after_space, ['/', '-']) {
 			after_dash = skip_line_space_star(drop(after_space, 2))?
-			if starts_with(after_dash, [0x7b]) {
+			if starts_with(after_dash, ['{']) {
 				found = parse_children(after_dash)?
 				parse_children_phase(found.rest, children, has_real)
 			} else {
 				Err(Invalid("only a children block may follow a slashdash here"))
 			}
-		} else if starts_with(after_space, [0x7b]) {
+		} else if starts_with(after_space, ['{']) {
 			if has_real {
 				Err(Invalid("a node may have only one children block"))
 			} else {
@@ -1034,7 +1017,7 @@ Kdl :: [].{
 	parse_children = |bytes| {
 		found = parse_nodes(drop(bytes, 1))?
 		match found.rest {
-			[0x7d, .. as rest] => Ok({ children: found.nodes, rest: rest })
+			['}', .. as rest] => Ok({ children: found.nodes, rest: rest })
 			_ => Err(Invalid("expected } to close a children block"))
 		}
 	}
@@ -1044,7 +1027,7 @@ Kdl :: [].{
 		go : List(U8), List(Node) -> Try({ nodes : List(Node), rest : List(U8) }, [Invalid(Str), ..])
 		go = |remaining, acc| {
 			after_space = skip_line_space_star(remaining)?
-			if List.is_empty(after_space) or starts_with(after_space, [0x7d]) {
+			if List.is_empty(after_space) or starts_with(after_space, ['}']) {
 				Ok({ nodes: acc, rest: after_space })
 			} else {
 				found = parse_base_node(after_space)?
@@ -1102,11 +1085,11 @@ Kdl :: [].{
 
 	escape_byte_for_print : U8 -> Str
 	escape_byte_for_print = |b| match b {
-		0x5c => "\\\\"
-		0x22 => "\\\""
-		0x0a => "\\n"
-		0x0d => "\\r"
-		0x09 => "\\t"
+		'\\' => "\\\\"
+		'"' => "\\\""
+		'\n' => "\\n"
+		'\r' => "\\r"
+		'\t' => "\\t"
 		0x08 => "\\b"
 		0x0c => "\\f"
 		_ => Str.from_utf8_lossy([b])
@@ -1131,34 +1114,45 @@ Kdl :: [].{
 		"\"${go(s.to_utf8())}\""
 	}
 
-	decode_utf8 : List(U8), U64 -> I128
-	decode_utf8 = |bytes, len| match len {
-		1 => match bytes {
-			[b, ..] => b.to_i128()
-			_ => 0
-		}
-		2 => match bytes {
-			[b0, b1, ..] => (b0 - 0xc0).to_i128() * 64 + (b1 - 0x80).to_i128()
-			_ => 0
-		}
-		3 => match bytes {
-			[b0, b1, b2, ..] => (b0 - 0xe0).to_i128() * 4096 + (b1 - 0x80).to_i128() * 64 + (b2 - 0x80).to_i128()
-			_ => 0
-		}
-		_ => match bytes {
-			[b0, b1, b2, b3, ..] => (b0 - 0xf0).to_i128() * 262144 + (b1 - 0x80).to_i128() * 4096 + (b2 - 0x80).to_i128() * 64 + (b3 - 0x80).to_i128()
-			_ => 0
-		}
+	# `len` came from `utf8_len` on this list's own lead byte, and Roc admits
+	# only valid UTF-8 (langref `strings.md`, Low-Level), so the sequence is
+	# always complete. A shorter one would be a compiler guarantee broken, not
+	# input this parser can receive.
+	decode_utf8 : List(U8), U64 -> U32
+	decode_utf8 = |bytes, len| match (len, bytes) {
+		(1, [b, ..]) => b.to_u32()
+		(2, [b0, b1, ..]) => (b0 - 0xc0).to_u32() * 64 + (b1 - 0x80).to_u32()
+		(3, [b0, b1, b2, ..]) => (b0 - 0xe0).to_u32() * 4096 + (b1 - 0x80).to_u32() * 64 + (b2 - 0x80).to_u32()
+		(_, [b0, b1, b2, b3, ..]) =>
+			(b0 - 0xf0).to_u32() * 262144 + (b1 - 0x80).to_u32() * 4096 + (b2 - 0x80).to_u32() * 64 + (b3 - 0x80).to_u32()
+		_ => crash("a UTF-8 sequence shorter than its own lead byte announced")
 	}
 
-	hex_chars : Str
-	hex_chars = "0123456789abcdef"
-
-	to_hex : I128 -> Str
+	to_hex : U32 -> Str
 	to_hex = |n| if n < 16 {
-		Str.from_utf8_lossy(List.take_first(List.drop_first(hex_chars.to_utf8(), to_u64(n)), 1))
+		hex_digit_str(n)
 	} else {
 		"${to_hex(n // 16)}${to_hex(n % 16)}"
+	}
+
+	hex_digit_str : U32 -> Str
+	hex_digit_str = |n| match n {
+		0 => "0"
+		1 => "1"
+		2 => "2"
+		3 => "3"
+		4 => "4"
+		5 => "5"
+		6 => "6"
+		7 => "7"
+		8 => "8"
+		9 => "9"
+		10 => "a"
+		11 => "b"
+		12 => "c"
+		13 => "d"
+		14 => "e"
+		_ => "f"
 	}
 
 	print_string : Str -> Str
@@ -1226,3 +1220,36 @@ Kdl :: [].{
 		Str.join_with(List.map(document, |n| print_node(n, 0)), "")
 	}
 }
+
+# A `\u{...}` escape inside a multi-line string. No corpus case reaches this
+# code: every recorded unicode escape sits in a single-line quoted string, which
+# never passes through `resolve_ws_escapes`. These say what the corpus cannot.
+
+# `Document` holds `Node`, which is nominal and carries no `is_eq`, so a parse
+# result is read through `print` or matched on — never compared with `==`.
+
+# The escape's `}` is missing, so the brace scan has no answer to give.
+expect match Kdl.parse("node \"\"\"\n\\u{41\n\"\"\"\n") {
+	Err(Invalid(reason)) => reason == "unterminated unicode escape"
+	Ok(_) => Bool.False
+}
+
+# A `\` between the braces. Resolving it as a whitespace escape would join the
+# digits into `\u{41}` and decode `A`; the escape is one token and this is not
+# a KDL document.
+expect match Kdl.parse("node \"\"\"\n\\u{4\\\n1}\n\"\"\"\n") {
+	Err(Invalid(reason)) => reason == "unterminated unicode escape"
+	Ok(_) => Bool.False
+}
+
+# A well-formed one still decodes, so neither refusal above is the scan simply
+# giving up on the whole branch.
+expect match Kdl.parse("node \"\"\"\n\\u{41}\n\"\"\"\n") {
+	Ok(document) => Kdl.print(document) == "node A\n"
+	Err(_) => Bool.False
+}
+
+# Splitting on newlines always yields a last line, and it is the closing
+# indentation `dedent_lines` measures against. Empty input included.
+expect Kdl.split_lines([]) == { content: [], last: [] }
+expect Kdl.split_lines("a\n  ".to_utf8()) == { content: [['a']], last: [' ', ' '] }

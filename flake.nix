@@ -31,12 +31,30 @@
     src = lib.fileset.toSource {
       root = ./.;
       fileset = lib.fileset.unions [
-        ./main.roc
-        ./Kdl.roc
+        ./lib
         ./scripts
         ./test
       ];
     };
+
+    # roc resolves a package URL by unpacking it under
+    # `$XDG_CACHE_HOME/roc/packages/<base58>/`, so seeding that directory is
+    # the whole of offline support: the compiler writes its own `.deps.json`
+    # beside it and never reaches the network. The base58 name is the release
+    # asset's, and it is what `lib/main.roc` names — the two move together.
+    unicode = {
+      name = "3DGC3M4b2pxaRLg4i8cmxWkm2E2WbCPCLntQzf2mkbUV";
+      archive = pkgs.fetchurl {
+        url = "https://github.com/roc-lang/unicode/releases/download/4.0.0/3DGC3M4b2pxaRLg4i8cmxWkm2E2WbCPCLntQzf2mkbUV.tar.zst";
+        hash = "sha256-Q0Nxm+LVTnPcHxOKRSfYKCIKyx8hufedijGaYR+8eTA=";
+      };
+    };
+
+    seedPackageCache = ''
+      export XDG_CACHE_HOME="$TMPDIR/cache"
+      mkdir -p "$XDG_CACHE_HOME/roc/packages/${unicode.name}"
+      tar --zstd -xf ${unicode.archive} -C "$XDG_CACHE_HOME/roc/packages/${unicode.name}"
+    '';
   in {
     # A pure package produces no binary, so there is nothing here to build; the
     # checks are what CI and `nix flake check` have to say about it.
@@ -44,13 +62,14 @@
       # The expects are the suite, and only `roc test` evaluates them.
       test =
         pkgs.runCommand "kdl-roc-test" {
-          nativeBuildInputs = [pkgs.rocpkgs.nightly];
+          # zstd unpacks the seeded package; roc never fetches it itself.
+          nativeBuildInputs = [pkgs.rocpkgs.nightly pkgs.zstd];
         } ''
           export HOME="$TMPDIR/home"
-          export XDG_CACHE_HOME="$TMPDIR/cache"
           mkdir -p "$HOME"
-          roc check ${src}/main.roc
-          roc test ${src}/main.roc
+          ${seedPackageCache}
+          roc check ${src}/lib/main.roc
+          roc test ${src}/lib/main.roc
           roc test ${src}/test/main.roc
           touch $out
         '';
