@@ -35,14 +35,35 @@ Compliance :: [].{
         }
     }
 
-    # The names of the cases kdl-roc gets wrong. The list is the report: a
-    # failing expect prints it, and every name in it is a file under
-    # tests/test_cases/input in the pinned kdl checkout.
-    failing : List(Str)
-    failing = {
-        checked = List.map(Corpus.cases, |case| { name: case.name, verdict: verdict(case) })
-        List.map(List.keep_if(checked, |one| one.verdict != Passed), |one| one.name)
+    Failure : { name : Str, accepts : Bool, reason : Str }
+
+    # Every name here is a file under tests/test_cases/input in the pinned kdl
+    # checkout.
+    failures : List(Failure)
+    failures = List.join_map(Corpus.cases, |case| {
+        match verdict(case) {
+            Passed => []
+            Failed(reason) => [{ name: case.name, accepts: case.expected != Rejected, reason: reason }]
+        }
+    })
+
+    # Scored in two halves: a parser that refuses everything already passes every
+    # case the corpus refuses, so one total would read as progress it hasn't made.
+    # `expect` prints the source of what it mentions, never the value, so the
+    # score and the failing names only reach the terminal through `dbg`.
+    report : Str
+    report = {
+        accepts = List.len(List.keep_if(Corpus.cases, |case| case.expected != Rejected))
+        refuses = List.len(Corpus.cases) - accepts
+        accepts_failed = List.len(List.keep_if(failures, |failure| failure.accepts))
+        refuses_failed = List.len(failures) - accepts_failed
+        lines = List.map(failures, |failure| "  ${failure.name}: ${failure.reason}")
+        score = "${(accepts - accepts_failed).to_str()}/${accepts.to_str()} accepted, ${(refuses - refuses_failed).to_str()}/${refuses.to_str()} refused"
+        "${score}\n${Str.join_with(lines, "\n")}"
     }
 }
 
-expect Compliance.failing == []
+expect {
+    dbg Compliance.report
+    Compliance.failures == []
+}
