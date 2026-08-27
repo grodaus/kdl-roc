@@ -1,0 +1,133 @@
+# kdl-roc
+
+The KDL document language as a pure Roc package: bytes in, a Document out, and a
+Document back to bytes. Most terms here are the KDL spec's own words and are not
+kdl-roc's to change; where the code shortens one (`arg` for the spec's
+"argument"), the short form is the term and the spec's is noted.
+
+## Language
+
+**Document**:
+Every Node a source text holds, in the order it holds them. What `parse`
+answers with and what `print` accepts. Two Documents cannot be compared with
+`==`: a Document holds Nodes, Node is nominal, and it carries no `is_eq`. Read
+one through `print` or match on it.
+_Avoid_: tree, AST, root.
+
+**Node**:
+One name, the Entries given to it, and the Nodes nested under it.
+_Avoid_: element, tag, entry (a distinct term below).
+
+**Entry**:
+One Arg or Prop given to a Node. The two are one term because the parser cannot
+know which it has until it has read past the name.
+_Avoid_: field, attribute, item.
+
+**Arg**:
+A positional Value on a Node. The spec's "argument".
+_Avoid_: parameter, operand.
+
+**Prop**:
+A key and its Value. The spec's "property". Order is not meaning: two Props with
+one key are one Prop, and the last one written wins.
+_Avoid_: attribute, key-value pair, option.
+
+**Value**:
+An Annotation and a Body. Every Arg and every Prop carries exactly one.
+_Avoid_: scalar, literal, datum.
+
+**Body**:
+Which of the six things a Value is — text, an integer, a decimal, a boolean, or
+null. The part of a Value that is not its Annotation.
+_Avoid_: payload, content, inner.
+
+**Annotation**:
+The `(name)` a Node or Value may be preceded by. Absent and present-but-empty
+are different Documents, so it is its own type rather than an optional Str.
+_Avoid_: type (bare), tag, hint.
+
+**Canonical form**:
+The one spelling of a Document the Corpus records: Props sorted and deduped,
+four spaces per depth, keywords as `#true`/`#false`/`#null`, an exponent's sign
+always written, and a trailing newline even when there are no Nodes.
+_Avoid_: pretty-print, format, normalise, serialise.
+
+**Refusal**:
+One way a source text is not KDL. A Refusal is an answer — the Corpus records
+inputs whose only correct outcome is one.
+_Avoid_: error, failure, invalid (the current tag's name, which says nothing).
+
+**Slashdash**:
+The spec's `/-`, which discards the Entry, Node, or children block after it. The
+discarded text is still parsed: it has to be well-formed to be thrown away.
+_Avoid_: comment (that is `//` and `/* */`), skip, ignore.
+
+**Escline**:
+The spec's `\` followed by space and then a newline, joining two lines into one.
+_Avoid_: continuation, line break, escape.
+
+**Node space**, **Line space**:
+The spec's two whitespace positions. Node space separates a Node's parts and may
+hold an Escline but never a bare newline; Line space separates Nodes and may
+hold both. Which one applies is the only thing distinguishing the parser's
+whitespace skippers.
+
+**Scalar**:
+A Unicode code point that is not a surrogate, owned by roc-lang/unicode and not
+by kdl-roc. The parser works in UTF-8 bytes everywhere else; a Scalar exists
+only where KDL forces one, which is the `\u{...}` escape and the `\u{...}` the
+printer emits for a character no bare identifier or quoted string may carry.
+_Avoid_: char, character (that is a CharKind's subject), rune, code point (the
+wider term, which includes the surrogates a Scalar excludes).
+
+**CharKind**:
+What one character is to the parser: structural, space, newline, disallowed,
+identifier, or end of input. Bare identifiers are defined by exclusion, so
+`Ident` is every character no other kind claims.
+_Avoid_: token, class, category.
+
+**Corpus**:
+kdl-org/kdl's `tests/test_cases`, recorded verbatim into a Roc module by
+`scripts/gen-corpus.nu`. Generated, never edited; the flake regenerates it and
+refuses a copy that disagrees.
+_Avoid_: fixtures, test data, golden files.
+
+**Case**:
+One Corpus entry: a name, an input, and either the Canonical form that input
+must print back as, or a Refusal.
+_Avoid_: test, example, sample.
+
+## Relationships
+
+- A **Document** holds zero or more **Nodes**; a **Node** holds zero or more
+  **Nodes**.
+- A **Node** has one name, an **Annotation**, and zero or more **Entries**.
+- An **Entry** is an **Arg** or a **Prop**; either way it carries one **Value**.
+- A **Value** is one **Annotation** and one **Body**.
+- Parsing a source text answers with one **Document** or one **Refusal**.
+- Printing a **Document** answers with its **Canonical form**, always — printing
+  cannot fail.
+- Every **Case** judges one of those two: the **Canonical form** of a
+  **Document**, or that a text earns a **Refusal**.
+
+## Example dialogue
+
+> **Dev:** A **Node** with two Props spelled the same key — is that a
+> **Refusal**?
+> **Domain expert:** No. The spec says the last one wins, so it is one **Prop**
+> and the Document is fine. A **Refusal** is a text that is not KDL at all. Two
+> Props with one key is KDL that says something twice.
+
+## Flagged ambiguities
+
+- `Decimal` names two unrelated things: the Canonical text of a real decimal
+  number, and the keywords `#inf`, `#-inf`, `#nan`. Unresolved — a consumer
+  cannot tell them apart except by looking for a leading `#`, and the Canonical
+  form of a number has no business being inside the **Body** a consumer reads.
+- "String" is used for two things: the four ways a name, Prop key, or
+  Annotation content can be written (bare, quoted, multi-line, raw), and the
+  `Text` **Body**. Resolved: the first is how a string is *spelled*, and every
+  spelling is a name or a key; `Text` is a **Body**, and only a **Value** has
+  one.
+- `Invalid(Str)` is one tag carrying twenty-five sentences, so a **Refusal** has
+  no identity a test can name. Unresolved.
