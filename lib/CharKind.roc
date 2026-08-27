@@ -2,7 +2,8 @@
 # module reads its input through. Structural bytes, ASCII whitespace/newlines
 # and ASCII control bytes are single-byte checks; at 0x80 and above the sequence
 # is measured and matched against the handful of code points the spec singles
-# out by name.
+# out by name. `scan` answers a byte length, and Cursor is the only caller that
+# may read one: advancing past a character belongs there, not to a parser.
 
 CharKind :: [].{
 	Kind : [Struct(U8), Ws, Nl, Bad, Ident, Eof]
@@ -53,16 +54,16 @@ CharKind :: [].{
 			(b - 'A').to_u32() + 10
 		}
 
-	# `len` came from `scan` on this list's own lead byte, and Roc admits only
-	# valid UTF-8 (langref `strings.md`, Low-Level), so the sequence is always
+	# `bytes` is one character, as `scan` measured it, and Roc admits only valid
+	# UTF-8 (langref `strings.md`, Low-Level), so the sequence is always
 	# complete. A shorter one would be a compiler guarantee broken, not input
 	# this parser can receive.
-	decode_utf8 : List(U8), U64 -> U32
-	decode_utf8 = |bytes, len| match (len, bytes) {
-		(1, [b, ..]) => b.to_u32()
-		(2, [b0, b1, ..]) => (b0 - 0xc0).to_u32() * 64 + (b1 - 0x80).to_u32()
-		(3, [b0, b1, b2, ..]) => (b0 - 0xe0).to_u32() * 4096 + (b1 - 0x80).to_u32() * 64 + (b2 - 0x80).to_u32()
-		(_, [b0, b1, b2, b3, ..]) =>
+	decode_utf8 : List(U8) -> U32
+	decode_utf8 = |bytes| match bytes {
+		[b] => b.to_u32()
+		[b0, b1] => (b0 - 0xc0).to_u32() * 64 + (b1 - 0x80).to_u32()
+		[b0, b1, b2] => (b0 - 0xe0).to_u32() * 4096 + (b1 - 0x80).to_u32() * 64 + (b2 - 0x80).to_u32()
+		[b0, b1, b2, b3] =>
 			(b0 - 0xf0).to_u32() * 262144 + (b1 - 0x80).to_u32() * 4096 + (b2 - 0x80).to_u32() * 64 + (b3 - 0x80).to_u32()
 		_ => crash("a UTF-8 sequence shorter than its own lead byte announced")
 	}

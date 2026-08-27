@@ -4,8 +4,8 @@ The KDL document language as a pure Roc package: bytes in, a Document out, and a
 Document back to bytes. Most terms here are the KDL spec's own words and are not
 kdl-roc's to change; where the code shortens one (`arg` for the spec's
 "argument"), the short form is the term and the spec's is noted. CharKind,
-Spelling and Number are terms below and also the modules that own them; a
-consumer imports only Kdl.
+Cursor, Spelling and Number are terms below and also the modules that own them;
+a consumer imports only Kdl.
 
 ## Language
 
@@ -98,6 +98,13 @@ What one character is to the parser: structural, space, newline, disallowed,
 identifier, or end of input. Bare identifiers are defined by exclusion, so
 `Ident` is every character no other kind claims.
 _Avoid_: token, class, category.
+
+**Cursor**:
+Where a scanner has got to, as the input from that character onward. Any suffix
+is one, so a scanner can be started mid-document. Moving a Cursor is the only
+way past a character: CharKind says what a character is, a Cursor says what
+comes after it, and no parser holds a byte length.
+_Avoid_: offset, index, position, pointer.
 
 **Corpus**:
 kdl-org/kdl's `tests/test_cases`, recorded verbatim into a Roc module by

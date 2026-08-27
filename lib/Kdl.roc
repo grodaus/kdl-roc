@@ -3,6 +3,7 @@
 # form that corpus records.
 
 import CharKind
+import Cursor
 import Spelling
 import Number
 
@@ -102,16 +103,13 @@ parse_single_line_comment = |bytes| {
 # ws := unicode-space | multi-line-comment
 skip_ws_star : List(U8) -> Try(List(U8), [Invalid(Str), ..])
 skip_ws_star = |bytes| {
-	info = CharKind.scan(bytes)
-	match info.kind {
-		Ws => skip_ws_star(List.drop_first(bytes, info.len))
-		_ => match bytes {
-			['/', '*', ..] => {
-				rest = parse_multiline_comment(bytes)?
-				skip_ws_star(rest)
-			}
-			_ => Ok(bytes)
+	after_ws = Cursor.skip_while(bytes, |k| k == Ws)
+	match after_ws {
+		['/', '*', ..] => {
+			rest = parse_multiline_comment(after_ws)?
+			skip_ws_star(rest)
 		}
+		_ => Ok(after_ws)
 	}
 }
 
@@ -123,9 +121,9 @@ try_escline = |bytes| {
 		[] => Ok([])
 		['/', '/', ..] => Ok(parse_single_line_comment(after_ws))
 		_ => {
-			info = CharKind.scan(after_ws)
-			match info.kind {
-				Nl => Ok(List.drop_first(after_ws, info.len))
+			step = Cursor.next(after_ws)
+			match step.kind {
+				Nl => Ok(step.cursor)
 				_ => Err(Invalid("line continuation must end in a comment, newline, or eof"))
 			}
 		}
@@ -135,41 +133,35 @@ try_escline = |bytes| {
 # node-space := ws* escline ws* | ws+  (unrolled: any interleaving of ws units and esclines)
 skip_node_space_star : List(U8) -> Try(List(U8), [Invalid(Str), ..])
 skip_node_space_star = |bytes| {
-	info = CharKind.scan(bytes)
-	match info.kind {
-		Ws => skip_node_space_star(List.drop_first(bytes, info.len))
-		_ => match bytes {
-			['/', '*', ..] => {
-				rest = parse_multiline_comment(bytes)?
-				skip_node_space_star(rest)
-			}
-			['\\', ..] => {
-				rest = try_escline(bytes)?
-				skip_node_space_star(rest)
-			}
-			_ => Ok(bytes)
+	after_ws = Cursor.skip_while(bytes, |k| k == Ws)
+	match after_ws {
+		['/', '*', ..] => {
+			rest = parse_multiline_comment(after_ws)?
+			skip_node_space_star(rest)
 		}
+		['\\', ..] => {
+			rest = try_escline(after_ws)?
+			skip_node_space_star(rest)
+		}
+		_ => Ok(after_ws)
 	}
 }
 
 # line-space := node-space | newline | single-line-comment
 skip_line_space_star : List(U8) -> Try(List(U8), [Invalid(Str), ..])
 skip_line_space_star = |bytes| {
-	info = CharKind.scan(bytes)
-	match info.kind {
-		Ws | Nl => skip_line_space_star(List.drop_first(bytes, info.len))
-		_ => match bytes {
-			['/', '*', ..] => {
-				rest = parse_multiline_comment(bytes)?
-				skip_line_space_star(rest)
-			}
-			['/', '/', ..] => skip_line_space_star(parse_single_line_comment(bytes))
-			['\\', ..] => {
-				rest = try_escline(bytes)?
-				skip_line_space_star(rest)
-			}
-			_ => Ok(bytes)
+	after_ws = Cursor.skip_while(bytes, |k| k == Ws or k == Nl)
+	match after_ws {
+		['/', '*', ..] => {
+			rest = parse_multiline_comment(after_ws)?
+			skip_line_space_star(rest)
 		}
+		['/', '/', ..] => skip_line_space_star(parse_single_line_comment(after_ws))
+		['\\', ..] => {
+			rest = try_escline(after_ws)?
+			skip_line_space_star(rest)
+		}
+		_ => Ok(after_ws)
 	}
 }
 
@@ -179,7 +171,7 @@ at_node_end = |bytes| match bytes {
 	['/', '/', ..] => Bool.True
 	[';', ..] => Bool.True
 	['}', ..] => Bool.True
-	_ => CharKind.scan(bytes).kind == Nl
+	_ => Cursor.kind(bytes) == Nl
 }
 
 consume_node_terminator : List(U8) -> Try(List(U8), [Invalid(Str), ..])
@@ -189,9 +181,9 @@ consume_node_terminator = |bytes| match bytes {
 	[';', .. as rest] => Ok(rest)
 	['}', ..] => Ok(bytes)
 	_ => {
-		info = CharKind.scan(bytes)
-		if info.kind == Nl {
-			Ok(List.drop_first(bytes, info.len))
+		step = Cursor.next(bytes)
+		if step.kind == Nl {
+			Ok(step.cursor)
 		} else {
 			Err(Invalid("expected a node terminator"))
 		}
