@@ -3,7 +3,9 @@
 The KDL document language as a pure Roc package: bytes in, a Document out, and a
 Document back to bytes. Most terms here are the KDL spec's own words and are not
 kdl-roc's to change; where the code shortens one (`arg` for the spec's
-"argument"), the short form is the term and the spec's is noted.
+"argument"), the short form is the term and the spec's is noted. CharKind,
+Spelling and Number are terms below and also the modules that own them; a
+consumer imports only Kdl.
 
 ## Language
 
@@ -41,6 +43,10 @@ Which of the six things a Value is — text, an integer, a decimal, a boolean, o
 null. The part of a Value that is not its Annotation.
 _Avoid_: payload, content, inner.
 
+**Number**:
+The spec's number, read straight into a Body: an exact Integer, or a Decimal.
+_Avoid_: numeral (the name of a Roc builtin), float, literal.
+
 **Annotation**:
 The `(name)` a Node or Value may be preceded by. Absent and present-but-empty
 are different Documents, so it is its own type rather than an optional Str.
@@ -51,6 +57,13 @@ The one spelling of a Document the Corpus records: Props sorted and deduped,
 four spaces per depth, keywords as `#true`/`#false`/`#null`, an exponent's sign
 always written, and a trailing newline even when there are no Nodes.
 _Avoid_: pretty-print, format, normalise, serialise.
+
+**Spelling**:
+Which of the four ways a Node name, a Prop key, an Annotation's content, or a
+Text Body is written: bare, quoted, multi-line, raw. A spelling is not part of a
+Document — reading one answers with a Str, and the Canonical form picks the
+spelling back.
+_Avoid_: string (the word names both this and the Text Body), quoting, syntax.
 
 **Refusal**:
 One way a source text is not KDL. A Refusal is an answer — the Corpus records
@@ -124,10 +137,5 @@ _Avoid_: test, example, sample.
   number, and the keywords `#inf`, `#-inf`, `#nan`. Unresolved — a consumer
   cannot tell them apart except by looking for a leading `#`, and the Canonical
   form of a number has no business being inside the **Body** a consumer reads.
-- "String" is used for two things: the four ways a name, Prop key, or
-  Annotation content can be written (bare, quoted, multi-line, raw), and the
-  `Text` **Body**. Resolved: the first is how a string is *spelled*, and every
-  spelling is a name or a key; `Text` is a **Body**, and only a **Value** has
-  one.
 - `Invalid(Str)` is one tag carrying twenty-five sentences, so a **Refusal** has
   no identity a test can name. Unresolved.
