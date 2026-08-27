@@ -2,6 +2,7 @@
 # evaluates at compile time and the corpus is recorded in the source, so the
 # whole suite runs without a platform and without touching a file.
 
+import kdl.Canonical
 import kdl.Kdl
 import Corpus
 
@@ -16,7 +17,7 @@ Compliance :: [].{
             Ok(document) => {
                 match case.expected {
                     Canonical(expected) => {
-                        printed = Kdl.print(document)
+                        printed = Canonical.print(document)
                         if printed == expected {
                             Passed
                         } else {

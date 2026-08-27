@@ -3,9 +3,9 @@
 The KDL document language as a pure Roc package: bytes in, a Document out, and a
 Document back to bytes. Most terms here are the KDL spec's own words and are not
 kdl-roc's to change; where the code shortens one (`arg` for the spec's
-"argument"), the short form is the term and the spec's is noted. CharKind,
-Cursor, Spelling and Number are terms below and also the modules that own them;
-a consumer imports only Kdl.
+"argument"), the short form is the term and the spec's is noted. Canonical form,
+CharKind, Cursor, Spelling and Number are terms below and also the modules that
+own them; a consumer imports Kdl to read and Canonical to write.
 
 ## Language
 
@@ -39,13 +39,21 @@ An Annotation and a Body. Every Arg and every Prop carries exactly one.
 _Avoid_: scalar, literal, datum.
 
 **Body**:
-Which of the six things a Value is — text, an integer, a decimal, a boolean, or
+Which of the five things a Value is — text, an integer, a decimal, a boolean, or
 null. The part of a Value that is not its Annotation.
 _Avoid_: payload, content, inner.
 
 **Number**:
 The spec's number, read straight into a Body: an exact Integer, or a Decimal.
 _Avoid_: numeral (the name of a Roc builtin), float, literal.
+
+**Decimal**:
+A real number too large or too fractional for an Integer, held as its parts —
+sign, integer digits, fraction digits, exponent — and never as an F64, because
+the Corpus requires `1.23E+1000` to round-trip. The spec's `#inf`, `#-inf` and
+`#nan` are Decimals too: they are keywords rather than numbers, so nothing
+parses into their parts, but they fill the same Body.
+_Avoid_: float, real, fixed-point.
 
 **Annotation**:
 The `(name)` a Node or Value may be preceded by. Absent and present-but-empty
@@ -55,7 +63,9 @@ _Avoid_: type (bare), tag, hint.
 **Canonical form**:
 The one spelling of a Document the Corpus records: Props sorted and deduped,
 four spaces per depth, keywords as `#true`/`#false`/`#null`, an exponent's sign
-always written, and a trailing newline even when there are no Nodes.
+always written, and a trailing newline even when there are no Nodes. Every one
+of those rules lives in the Canonical module, which reads a Document and never
+a source text.
 _Avoid_: pretty-print, format, normalise, serialise.
 
 **Spelling**:
@@ -140,9 +150,5 @@ _Avoid_: test, example, sample.
 
 ## Flagged ambiguities
 
-- `Decimal` names two unrelated things: the Canonical text of a real decimal
-  number, and the keywords `#inf`, `#-inf`, `#nan`. Unresolved — a consumer
-  cannot tell them apart except by looking for a leading `#`, and the Canonical
-  form of a number has no business being inside the **Body** a consumer reads.
 - `Invalid(Str)` is one tag carrying twenty-five sentences, so a **Refusal** has
   no identity a test can name. Unresolved.

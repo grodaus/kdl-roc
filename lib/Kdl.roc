@@ -1,6 +1,5 @@
-# The KDL document model, and the two operations kdl-org's corpus judges a
-# parser by: reading a source document, and printing one back as the canonical
-# form that corpus records.
+# The KDL document model, and reading a source text into one. Printing a
+# Document back is the Canonical form's, and lives in Canonical.roc.
 
 import CharKind
 import Cursor
@@ -30,13 +29,17 @@ Kdl :: [].{
 
 	Value : { ty : Annotation, body : Body }
 
-	# A decimal literal (a fraction and/or an exponent) is kept as the exact
-	# canonical text the printer emits, not an F64: the corpus requires
-	# `1.23E+1000` to round-trip, and no float type holds that magnitude.
+	Sign : Number.Sign
+
+	# A decimal literal is kept as its digits rather than an F64: the corpus
+	# requires `1.23E+1000` to round-trip, and no float type holds that
+	# magnitude.
+	Decimal : Number.Decimal
+
 	Body : [
 		Text(Str),
 		Integer(I128),
-		Decimal(Str),
+		Decimal(Decimal),
 		Boolean(Bool),
 		Null,
 	]
@@ -54,16 +57,6 @@ Kdl :: [].{
 		} else {
 			Err(Invalid("unexpected trailing content"))
 		}
-	}
-
-	# An empty document still canonicalizes to a single newline, per the corpus
-	# (`empty.kdl`, `just_space.kdl`, ...): "a newline after the last node"
-	# holds even when there is no last node.
-	print : Document -> Str
-	print = |document| if List.is_empty(document) {
-		"\n"
-	} else {
-		Str.join_with(List.map(document, |n| print_node(n, 0)), "")
 	}
 }
 
@@ -203,9 +196,9 @@ parse_hash_value = |bytes| match bytes {
 	['#', 't', 'r', 'u', 'e', .. as more] => keyword_body(Boolean(Bool.True), more)
 	['#', 'f', 'a', 'l', 's', 'e', .. as more] => keyword_body(Boolean(Bool.False), more)
 	['#', 'n', 'u', 'l', 'l', .. as more] => keyword_body(Null, more)
-	['#', 'i', 'n', 'f', .. as more] => keyword_body(Decimal("#inf"), more)
-	['#', '-', 'i', 'n', 'f', .. as more] => keyword_body(Decimal("#-inf"), more)
-	['#', 'n', 'a', 'n', .. as more] => keyword_body(Decimal("#nan"), more)
+	['#', 'i', 'n', 'f', .. as more] => keyword_body(Decimal(Infinite(Positive)), more)
+	['#', '-', 'i', 'n', 'f', .. as more] => keyword_body(Decimal(Infinite(Negative)), more)
+	['#', 'n', 'a', 'n', .. as more] => keyword_body(Decimal(NotANumber), more)
 	_ => {
 		raw = Spelling.parse(bytes)?
 		Ok({ body: Text(raw.value), rest: raw.rest })
@@ -404,72 +397,6 @@ parse_nodes = |bytes| {
 	go(bytes, [])
 }
 
-# ---------------------------------------------------------------
-# Printing: the corpus's canonical form.
-# ---------------------------------------------------------------
-
-compare_bytes : List(U8), List(U8) -> [LT, EQ, GT]
-compare_bytes = |a, b| match (a, b) {
-	([], []) => EQ
-	([], _) => LT
-	(_, []) => GT
-	([x, .. as xs], [y, .. as ys]) => if x < y {
-		LT
-	} else if x > y {
-		GT
-	} else {
-		compare_bytes(xs, ys)
-	}
-}
-
-print_annotation : Kdl.Annotation -> Str
-print_annotation = |ann| match ann {
-	Untyped => ""
-	Typed(s) => "(${Spelling.print(s)})"
-}
-
-print_body : Kdl.Body -> Str
-print_body = |body| match body {
-	Text(s) => Spelling.print(s)
-	Integer(i) => i.to_str()
-	Decimal(text) => text
-	Boolean(Bool.True) => "#true"
-	Boolean(Bool.False) => "#false"
-	Null => "#null"
-}
-
-print_value : Kdl.Value -> Str
-print_value = |v| "${print_annotation(v.ty)}${print_body(v.body)}"
-
-dedupe_props : List(Kdl.Prop) -> List(Kdl.Prop)
-dedupe_props = |props| List.fold(props, [], |acc, p| List.append(List.keep_if(acc, |e| e.key != p.key), p))
-
-sorted_props : List(Kdl.Prop) -> List(Kdl.Prop)
-sorted_props = |props| List.sort_with(dedupe_props(props), |a, b| compare_bytes(a.key.to_utf8(), b.key.to_utf8()))
-
-indent_of : U64 -> Str
-indent_of = |depth| if depth == 0 {
-	""
-} else {
-	"    ${indent_of(depth - 1)}"
-}
-
-print_node : Kdl.Node, U64 -> Str
-print_node = |node, depth| {
-	indent = indent_of(depth)
-	head_parts = List.concat(
-		List.concat([Spelling.print(node.name)], List.map(node.args, print_value)),
-		List.map(sorted_props(node.props), |p| "${Spelling.print(p.key)}=${print_value(p.value)}"),
-	)
-	head = "${indent}${print_annotation(node.ty)}${Str.join_with(head_parts, " ")}"
-	if List.is_empty(node.children) {
-		"${head}\n"
-	} else {
-		body = Str.join_with(List.map(node.children, |c| print_node(c, depth + 1)), "")
-		"${head} {\n${body}${indent}}\n"
-	}
-}
-
 # A `\u{...}` escape inside a multi-line string. No corpus case reaches this
 # code: every recorded unicode escape sits in a single-line quoted string, which
 # never passes through the multi-line string's whitespace-escape pass. These say
@@ -491,10 +418,7 @@ expect match Kdl.parse("node \"\"\"\n\\u{4\\\n1}\n\"\"\"\n") {
 
 # A well-formed one still decodes, so neither refusal above is the scan simply
 # giving up on the whole branch.
-expect match Kdl.parse("node \"\"\"\n\\u{41}\n\"\"\"\n") {
-	Ok(document) => Kdl.print(document) == "node A\n"
-	Err(_) => Bool.False
-}
+expect Kdl.parse("node \"\"\"\n\\u{41}\n\"\"\"\n") == Ok([plain("node", [untyped(Text("A"))], [])])
 
 # ---------------------------------------------------------------
 # What a Document is, rather than what it prints. The Canonical form sorts,
