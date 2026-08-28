@@ -135,9 +135,10 @@ _Avoid_: token, class, category.
 
 **Cursor**:
 Where a scanner has got to, as the input from that character onward. Any suffix
-is one, so a scanner can be started mid-document. Moving a Cursor is the only
-way past a character: CharKind says what a character is, a Cursor says what
-comes after it, and no parser holds a byte length.
+is one, so a scanner can be started mid-document. What it owns is how far one
+character advances: CharKind measures the sequence, a Cursor hands back the
+position after it, and so no scanner does UTF-8 arithmetic. Dropping a prefix a
+scanner has just matched byte for byte is not that, and it does it directly.
 _Avoid_: offset, index, position, pointer.
 
 **Scan**:
