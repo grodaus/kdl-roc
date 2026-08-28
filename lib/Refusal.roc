@@ -24,12 +24,14 @@ Refusal :: [].{
 		IllegalCharacterInString,
 		UnterminatedMultilineString,
 		MultilineNeedsNewlineAfterOpener,
-		MultilineFinalLineNotBlank,
-		MultilineIndentationMismatch,
 		RawStringExpectedAfterHash,
 		RawMultilineNeedsNewlineAfterOpener,
 		UnterminatedRawString,
 		NewlineInSingleLineRawString,
+
+		# Multiline
+		MultilineFinalLineNotBlank,
+		MultilineIndentationMismatch,
 
 		# Space
 		UnterminatedBlockComment,

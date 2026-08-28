@@ -5,6 +5,7 @@
 import CharKind
 import Cursor
 import Escape
+import Multiline
 import Refusal
 
 Spelling :: [].{
@@ -131,56 +132,6 @@ find_closing_quotes = |bytes, quote_count| {
 	go([], bytes)
 }
 
-# Whether every character in `bytes` is a (possibly multi-byte) whitespace
-# scalar. Checking byte-by-byte would misclassify a continuation byte of
-# something like NBSP or EM SPACE on its own.
-is_all_ws : List(U8) -> Bool
-is_all_ws = |bytes| List.is_empty(Cursor.skip_while(bytes, |k| k == Ws))
-
-# Checks a multi-line string's last line is whitespace only — that is the dedent
-# prefix — and strips it from every other, non-blank line.
-dedent_lines : List(U8) -> Refusal.Or(List(U8))
-dedent_lines = |resolved| {
-	split = split_lines(resolved)
-	if Bool.not(is_all_ws(split.last)) {
-		Err(Refused(MultilineFinalLineNotBlank))
-	} else {
-		stripped = List.map_try(split.content, |line| strip_prefix_line(line, split.last))?
-		Ok(join_with_newline(stripped))
-	}
-}
-
-strip_prefix_line : List(U8), List(U8) -> Refusal.Or(List(U8))
-strip_prefix_line = |line, prefix|
-	if is_all_ws(line) {
-		Ok([])
-	} else if Cursor.starts_with(line, prefix) {
-		Ok(List.drop_first(line, List.len(prefix)))
-	} else {
-		Err(Refused(MultilineIndentationMismatch))
-	}
-
-# Splitting on newlines always yields a last line, empty input included, so it
-# is held apart from the rest: a multi-line string's closing indentation is that
-# line, and there is no document in which it is absent.
-split_lines : List(U8) -> { content : List(List(U8)), last : List(U8) }
-split_lines = |bytes| {
-	go : List(U8), List(U8), List(List(U8)) -> { content : List(List(U8)), last : List(U8) }
-	go = |acc, remaining, lines| match remaining {
-		[] => { content: lines, last: acc }
-		['\n', .. as more] => go([], more, List.append(lines, acc))
-		[b, .. as more] => go(List.append(acc, b), more, lines)
-	}
-	go([], bytes, [])
-}
-
-join_with_newline : List(List(U8)) -> List(U8)
-join_with_newline = |lines| match lines {
-	[] => []
-	[only] => only
-	[first, .. as rest] => List.concat(List.concat(first, ['\n']), join_with_newline(rest))
-}
-
 parse_multiline_quoted : List(U8) -> Cursor.Scan(Str)
 parse_multiline_quoted = |bytes| {
 	opener = Cursor.next(List.drop_first(bytes, 3))
@@ -189,7 +140,7 @@ parse_multiline_quoted = |bytes| {
 	} else {
 		found = find_closing_quotes(opener.cursor, 3)?
 		resolved = resolve_ws_escapes(found.value)?
-		dedented = dedent_lines(resolved)?
+		dedented = Multiline.dedent(resolved)?
 		value = decode_escapes(dedented)?
 		cursor = CharKind.finish_token(found.cursor)?
 		Ok({ value: value, cursor: cursor })
@@ -214,7 +165,7 @@ parse_raw_string = |bytes| {
 			} else {
 				closer = List.concat(['"', '"', '"'], List.repeat('#', hashes))
 				found = find_closing_raw(opener.cursor, closer, Bool.True)?
-				dedented = dedent_lines(found.value)?
+				dedented = Multiline.dedent(found.value)?
 				cursor = CharKind.finish_token(found.cursor)?
 				Ok({ value: Str.from_utf8_lossy(dedented), cursor: cursor })
 			}
@@ -276,11 +227,6 @@ quote_string = |s| {
 	}
 	"\"${go(s.to_utf8())}\""
 }
-
-# Splitting on newlines always yields a last line, and it is the closing
-# indentation `dedent_lines` measures against. Empty input included.
-expect split_lines([]) == { content: [], last: [] }
-expect split_lines("a\n  ".to_utf8()) == { content: [['a']], last: [' ', ' '] }
 
 read : Str -> Cursor.Scan(Str)
 read = |source| Spelling.parse(source.to_utf8())
