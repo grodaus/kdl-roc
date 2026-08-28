@@ -33,7 +33,7 @@ CharKind :: [].{
 	# token). `=` is included for the same reason a property key's string is a
 	# token in its own right: `prop=val` has no space before the marker. `)`
 	# closes a type annotation's content, which is a token too: `(type)`.
-	finish_token : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
+	finish_token : List(U8) -> Refusal.Or(List(U8))
 	finish_token = |bytes| if valid_after_token(bytes) {
 		Ok(bytes)
 	} else {

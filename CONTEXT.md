@@ -79,7 +79,8 @@ _Avoid_: string (the word names both this and the Text Body), quoting, syntax.
 One way a source text is not KDL, named by a tag of its own. A Refusal is an
 answer — the Corpus records inputs whose only correct outcome is one. Every one
 a scanner can give is enumerated in the Refusal module, which also owns the
-sentence each reads as; a caller matches the tag and never the sentence.
+sentence each reads as and the one spelling of the channel every signature in
+the package answers through; a caller matches the tag and never the sentence.
 _Avoid_: error, failure, invalid.
 
 **Slashdash**:
@@ -117,6 +118,12 @@ is one, so a scanner can be started mid-document. Moving a Cursor is the only
 way past a character: CharKind says what a character is, a Cursor says what
 comes after it, and no parser holds a byte length.
 _Avoid_: offset, index, position, pointer.
+
+**Scan**:
+What every scanner answers with: the thing it read and the Cursor after it, or a
+Refusal. One type, so a caller reads `value` and `cursor` whatever it called.
+Declared beside Cursor, which is the half of it that moves.
+_Avoid_: result, parse result, outcome, remainder, rest.
 
 **Corpus**:
 kdl-org/kdl's `tests/test_cases`, recorded verbatim into a Roc module by

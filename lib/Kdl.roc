@@ -52,9 +52,12 @@ Kdl :: [].{
 			[0xef, 0xbb, 0xbf, .. as rest] => rest
 			_ => bytes
 		}
-		found = parse_nodes(without_bom)?
-		if List.is_empty(found.rest) {
-			Ok(found.nodes)
+		# Rebuilding the tag is what widens `Refusal.Or`'s closed channel, and this
+		# is the only signature that wants it open: a consumer composes their own
+		# `?` against this one.
+		found = Try.map_err(parse_nodes(without_bom), |Refused(refusal)| Refused(refusal))?
+		if List.is_empty(found.cursor) {
+			Ok(found.value)
 		} else {
 			Err(Refused(TrailingContent))
 		}
@@ -65,10 +68,10 @@ Kdl :: [].{
 # Whitespace, comments, and line continuations.
 # ---------------------------------------------------------------
 
-parse_multiline_comment : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
+parse_multiline_comment : List(U8) -> Refusal.Or(List(U8))
 parse_multiline_comment = |bytes| {
 	# bytes starts with "/*"; comments nest, so track a depth.
-	go : List(U8), U64 -> Try(List(U8), [Refused(Refusal.Refusal), ..])
+	go : List(U8), U64 -> Refusal.Or(List(U8))
 	go = |rest, depth| match rest {
 		[] => Err(Refused(UnterminatedBlockComment))
 		['*', '/', .. as more] => if depth == 1 {
@@ -97,7 +100,7 @@ parse_single_line_comment = |bytes| {
 }
 
 # ws := unicode-space | multi-line-comment
-skip_ws_star : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
+skip_ws_star : List(U8) -> Refusal.Or(List(U8))
 skip_ws_star = |bytes| {
 	after_ws = Cursor.skip_while(bytes, |k| k == Ws)
 	match after_ws {
@@ -110,7 +113,7 @@ skip_ws_star = |bytes| {
 }
 
 # escline := '\' ws* (single-line-comment | newline | eof) ; bytes starts with '\'.
-try_escline : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
+try_escline : List(U8) -> Refusal.Or(List(U8))
 try_escline = |bytes| {
 	after_ws = skip_ws_star(List.drop_first(bytes, 1))?
 	match after_ws {
@@ -127,7 +130,7 @@ try_escline = |bytes| {
 }
 
 # node-space := ws* escline ws* | ws+  (unrolled: any interleaving of ws units and esclines)
-skip_node_space_star : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
+skip_node_space_star : List(U8) -> Refusal.Or(List(U8))
 skip_node_space_star = |bytes| {
 	after_ws = Cursor.skip_while(bytes, |k| k == Ws)
 	match after_ws {
@@ -144,7 +147,7 @@ skip_node_space_star = |bytes| {
 }
 
 # line-space := node-space | newline | single-line-comment
-skip_line_space_star : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
+skip_line_space_star : List(U8) -> Refusal.Or(List(U8))
 skip_line_space_star = |bytes| {
 	after_ws = Cursor.skip_while(bytes, |k| k == Ws or k == Nl)
 	match after_ws {
@@ -172,7 +175,7 @@ at_node_end = |bytes| match bytes {
 
 # Only ever called on bytes `at_node_end` has already accepted, and the five
 # cases here are that same five: there is no terminator left to refuse.
-consume_node_terminator : List(U8) -> Try(List(U8), [Refused(Refusal.Refusal), ..])
+consume_node_terminator : List(U8) -> Refusal.Or(List(U8))
 consume_node_terminator = |bytes| match bytes {
 	[] => Ok([])
 	['/', '/', ..] => Ok(parse_single_line_comment(bytes))
@@ -194,7 +197,7 @@ consume_node_terminator = |bytes| match bytes {
 
 # bytes starts with '#': one of the six keywords, or a raw string, which opens
 # with '#' too.
-parse_hash_value : List(U8) -> Try({ body : Kdl.Body, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_hash_value : List(U8) -> Cursor.Scan(Kdl.Body)
 parse_hash_value = |bytes| match bytes {
 	['#', 't', 'r', 'u', 'e', .. as more] => keyword_body(Boolean(Bool.True), more)
 	['#', 'f', 'a', 'l', 's', 'e', .. as more] => keyword_body(Boolean(Bool.False), more)
@@ -202,57 +205,50 @@ parse_hash_value = |bytes| match bytes {
 	['#', 'i', 'n', 'f', .. as more] => keyword_body(Decimal(Infinite(Positive)), more)
 	['#', '-', 'i', 'n', 'f', .. as more] => keyword_body(Decimal(Infinite(Negative)), more)
 	['#', 'n', 'a', 'n', .. as more] => keyword_body(Decimal(NotANumber), more)
-	_ => {
-		raw = Spelling.parse(bytes)?
-		Ok({ body: Text(raw.value), rest: raw.rest })
-	}
+	_ => Cursor.map(Spelling.parse(bytes), |s| Text(s))
 }
 
-keyword_body : Kdl.Body, List(U8) -> Try({ body : Kdl.Body, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+keyword_body : Kdl.Body, List(U8) -> Cursor.Scan(Kdl.Body)
 keyword_body = |body, after| {
-	rest = CharKind.finish_token(after)?
-	Ok({ body: body, rest: rest })
+	cursor = CharKind.finish_token(after)?
+	Ok({ value: body, cursor: cursor })
 }
 
-parse_type_annotation : List(U8) -> Try({ ann : Kdl.Annotation, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_type_annotation : List(U8) -> Cursor.Scan(Kdl.Annotation)
 parse_type_annotation = |bytes| match bytes {
 	['(', .. as more] => {
 		after_ws = skip_ws_star(more)?
 		found = Spelling.parse(after_ws)?
-		after_ws2 = skip_ws_star(found.rest)?
+		after_ws2 = skip_ws_star(found.cursor)?
 		match after_ws2 {
-			[')', .. as rest] => Ok({ ann: Typed(found.value), rest: rest })
+			[')', .. as rest] => Ok({ value: Typed(found.value), cursor: rest })
 			_ => Err(Refused(UnclosedAnnotation))
 		}
 	}
-	_ => Ok({ ann: Untyped, rest: bytes })
+	_ => Ok({ value: Untyped, cursor: bytes })
 }
 
-parse_body : List(U8) -> Try({ body : Kdl.Body, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_body : List(U8) -> Cursor.Scan(Kdl.Body)
 parse_body = |bytes| match bytes {
 	['#', ..] => parse_hash_value(bytes)
-	['"', ..] => {
-		s = Spelling.parse(bytes)?
-		Ok({ body: Text(s.value), rest: s.rest })
-	}
+	# A quoted string needs no case of its own: `begins` and `almost_begins`
+	# both answer False on `"`, so it reaches the same Spelling below.
 	_ =>
 		if Number.begins(bytes) {
-			found = Number.parse(bytes)?
-			Ok({ body: found.number, rest: found.rest })
+			Number.parse(bytes)
 		} else if Number.almost_begins(bytes) {
 			Err(Refused(NumberNeedsIntegerDigit))
 		} else {
-			s = Spelling.parse(bytes)?
-			Ok({ body: Text(s.value), rest: s.rest })
+			Cursor.map(Spelling.parse(bytes), |s| Text(s))
 		}
 	}
 
-parse_value : List(U8) -> Try({ value : Kdl.Value, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_value : List(U8) -> Cursor.Scan(Kdl.Value)
 parse_value = |bytes| {
 	ann = parse_type_annotation(bytes)?
-	after_ws = skip_node_space_star(ann.rest)?
+	after_ws = skip_node_space_star(ann.cursor)?
 	found = parse_body(after_ws)?
-	Ok({ value: { ty: ann.ann, body: found.body }, rest: found.rest })
+	Ok({ value: { ty: ann.value, body: found.value }, cursor: found.cursor })
 }
 
 # ---------------------------------------------------------------
@@ -261,7 +257,7 @@ parse_value = |bytes| {
 
 EntryKind : [ArgEntry(Kdl.Value), PropEntry(Kdl.Prop)]
 
-parse_prop_or_arg : List(U8) -> Try({ kind : EntryKind, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_prop_or_arg : List(U8) -> Cursor.Scan(EntryKind)
 parse_prop_or_arg = |bytes| {
 	# A key is a string and nothing else, so an annotation, a keyword, a raw
 	# string, or a number can only be an arg.
@@ -270,81 +266,80 @@ parse_prop_or_arg = |bytes| {
 		_ => Number.begins(bytes)
 	}
 	if must_be_arg {
-		v = parse_value(bytes)?
-		Ok({ kind: ArgEntry(v.value), rest: v.rest })
+		Cursor.map(parse_value(bytes), |v| ArgEntry(v))
 	} else {
 		key = Spelling.parse(bytes)?
-		after_ws = skip_node_space_star(key.rest)?
+		after_ws = skip_node_space_star(key.cursor)?
 		match after_ws {
 			['=', .. as more] => {
 				after_ws2 = skip_node_space_star(more)?
 				v = parse_value(after_ws2)?
-				Ok({ kind: PropEntry({ key: key.value, value: v.value }), rest: v.rest })
+				Ok({ value: PropEntry({ key: key.value, value: v.value }), cursor: v.cursor })
 			}
-			_ => Ok({ kind: ArgEntry({ ty: Untyped, body: Text(key.value) }), rest: key.rest })
+			_ => Ok({ value: ArgEntry({ ty: Untyped, body: Text(key.value) }), cursor: key.cursor })
 		}
 	}
 }
 
 NodeOutcome : [Kept(Kdl.Node), Discarded]
 
-parse_base_node : List(U8) -> Try({ outcome : NodeOutcome, rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_base_node : List(U8) -> Cursor.Scan(NodeOutcome)
 parse_base_node = |bytes| {
 	(slashdashed, start) = match bytes {
 		['/', '-', .. as more] => (Bool.True, skip_line_space_star(more)?)
 		_ => (Bool.False, bytes)
 	}
 	ann = parse_type_annotation(start)?
-	after_ws = skip_node_space_star(ann.rest)?
+	after_ws = skip_node_space_star(ann.cursor)?
 	name = Spelling.parse(after_ws)?
-	entries = parse_entries(name.rest, [], [])?
-	found_children = parse_children_phase(entries.rest, [], Bool.False)?
-	node = Node.{ ty: ann.ann, name: name.value, args: entries.args, props: entries.props, children: found_children.children }
+	entries = parse_entries(name.cursor, [], [])?
+	found_children = parse_children_phase(entries.cursor, [], Bool.False)?
+	node = Node.{ ty: ann.value, name: name.value, args: entries.value.args, props: entries.value.props, children: found_children.value }
 	outcome = if slashdashed {
 		Discarded
 	} else {
 		Kept(node)
 	}
-	Ok({ outcome: outcome, rest: found_children.rest })
+	Ok({ value: outcome, cursor: found_children.cursor })
 }
 
 # Entries (args and props, slashdash-commented or not) come first; a children
 # block — any number of slashdashed ones around at most one real one — comes
 # last. Once any children marker (real or slashdashed) has been seen, no further
 # args or props are allowed: `foo123{bar}foo` is refused for exactly this reason.
-parse_entries : List(U8), List(Kdl.Value), List(Kdl.Prop) -> Try({ args : List(Kdl.Value), props : List(Kdl.Prop), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_entries : List(U8), List(Kdl.Value), List(Kdl.Prop) -> Cursor.Scan({ args : List(Kdl.Value), props : List(Kdl.Prop) })
 parse_entries = |bytes, args, props| {
 	after_space = skip_node_space_star(bytes)?
 	match after_space {
-		['{', ..] => Ok({ args: args, props: props, rest: after_space })
+		['{', ..] => Ok({ value: { args: args, props: props }, cursor: after_space })
 		['/', '-', .. as more] => {
 			after_dash = skip_line_space_star(more)?
 			match after_dash {
-				['{', ..] => Ok({ args: args, props: props, rest: after_space })
+				['{', ..] => Ok({ value: { args: args, props: props }, cursor: after_space })
 				_ => {
 					found = parse_prop_or_arg(after_dash)?
-					parse_entries(found.rest, args, props)
+					parse_entries(found.cursor, args, props)
 				}
 			}
 		}
 		_ =>
 			if at_node_end(after_space) {
-				Ok({ args: args, props: props, rest: after_space })
+				Ok({ value: { args: args, props: props }, cursor: after_space })
 			} else {
 				found = parse_prop_or_arg(after_space)?
-				match found.kind {
-					ArgEntry(v) => parse_entries(found.rest, List.append(args, v), props)
-					PropEntry(p) => parse_entries(found.rest, args, List.append(props, p))
+				match found.value {
+					ArgEntry(v) => parse_entries(found.cursor, List.append(args, v), props)
+					PropEntry(p) => parse_entries(found.cursor, args, List.append(props, p))
 				}
 			}
 		}
 }
 
-parse_children_phase : List(U8), List(Kdl.Node), Bool -> Try({ children : List(Kdl.Node), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_children_phase : List(U8), List(Kdl.Node), Bool -> Cursor.Scan(List(Kdl.Node))
 parse_children_phase = |bytes, children, has_real| {
 	after_space = skip_node_space_star(bytes)?
 	if at_node_end(after_space) {
-		Ok({ children: children, rest: after_space })
+		Ok({ value: children, cursor: after_space })
 	} else {
 		match after_space {
 			['/', '-', .. as more] => {
@@ -352,7 +347,7 @@ parse_children_phase = |bytes, children, has_real| {
 				match after_dash {
 					['{', ..] => {
 						found = parse_children(after_dash)?
-						parse_children_phase(found.rest, children, has_real)
+						parse_children_phase(found.cursor, children, has_real)
 					}
 					_ => Err(Refused(SlashdashNeedsChildrenBlock))
 				}
@@ -362,7 +357,7 @@ parse_children_phase = |bytes, children, has_real| {
 					Err(Refused(SecondChildrenBlock))
 				} else {
 					found = parse_children(after_space)?
-					parse_children_phase(found.rest, found.children, Bool.True)
+					parse_children_phase(found.cursor, found.value, Bool.True)
 				}
 			_ => Err(Refused(ChildrenBlockOrNodeEndExpected))
 		}
@@ -370,26 +365,26 @@ parse_children_phase = |bytes, children, has_real| {
 }
 
 # bytes starts with '{'.
-parse_children : List(U8) -> Try({ children : List(Kdl.Node), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_children : List(U8) -> Cursor.Scan(List(Kdl.Node))
 parse_children = |bytes| {
 	found = parse_nodes(List.drop_first(bytes, 1))?
-	match found.rest {
-		['}', .. as rest] => Ok({ children: found.nodes, rest: rest })
+	match found.cursor {
+		['}', .. as rest] => Ok({ value: found.value, cursor: rest })
 		_ => Err(Refused(UnclosedChildrenBlock))
 	}
 }
 
-parse_nodes : List(U8) -> Try({ nodes : List(Kdl.Node), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_nodes : List(U8) -> Cursor.Scan(List(Kdl.Node))
 parse_nodes = |bytes| {
-	go : List(U8), List(Kdl.Node) -> Try({ nodes : List(Kdl.Node), rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+	go : List(U8), List(Kdl.Node) -> Cursor.Scan(List(Kdl.Node))
 	go = |remaining, acc| {
 		after_space = skip_line_space_star(remaining)?
 		match after_space {
-			[] | ['}', ..] => Ok({ nodes: acc, rest: after_space })
+			[] | ['}', ..] => Ok({ value: acc, cursor: after_space })
 			_ => {
 				found = parse_base_node(after_space)?
-				after_terminator = consume_node_terminator(found.rest)?
-				next_acc = match found.outcome {
+				after_terminator = consume_node_terminator(found.cursor)?
+				next_acc = match found.value {
 					Kept(node) => List.append(acc, node)
 					Discarded => acc
 				}

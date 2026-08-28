@@ -42,6 +42,11 @@ Refusal :: [].{
 		UnclosedChildrenBlock,
 	]
 
+	# An `a`, unless the source text is not KDL. This is the only spelling of the
+	# Refusal channel in the package: closed, so a scanner that could refuse some
+	# other way has to widen this line rather than its own signature.
+	Or(a) : Try(a, [Refused(Refusal.Refusal)])
+
 	to_str : Refusal.Refusal -> Str
 	to_str = |refusal| match refusal {
 		UnexpectedCharacterAfterToken => "unexpected character after a token"

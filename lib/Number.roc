@@ -3,6 +3,7 @@
 # Body a Value carries.
 
 import CharKind
+import Cursor
 import Refusal
 
 Number :: [].{
@@ -41,7 +42,7 @@ Number :: [].{
 		_ => Bool.False
 	}
 
-	parse : List(U8) -> Try({ number : [Integer(I128), Decimal(Decimal), ..], rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+	parse : List(U8) -> Cursor.Scan([Integer(I128), Decimal(Decimal), ..])
 	parse = |bytes| {
 		(sign, unsigned) = match bytes {
 			['+', .. as more] => (Positive, more)
@@ -73,37 +74,37 @@ signed = |magnitude, sign| match sign {
 
 # Consumes digits and underscores for the given radix; the caller has already
 # checked the first character is a valid, non-underscore digit.
-take_radix_digits : List(U8), I128, I128 -> { value : I128, rest : List(U8) }
+take_radix_digits : List(U8), I128, I128 -> { value : I128, cursor : List(U8) }
 take_radix_digits = |bytes, radix, acc| match bytes {
 	[b, .. as more] if valid_radix_digit(b, radix) => take_radix_digits(more, radix, acc * radix + CharKind.hex_value(b).to_i128())
 	['_', .. as more] => take_radix_digits(more, radix, acc)
-	_ => { value: acc, rest: bytes }
+	_ => { value: acc, cursor: bytes }
 }
 
-parse_radix : List(U8), I128, Number.Sign -> Try({ number : [Integer(I128), Decimal(Number.Decimal), ..], rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_radix : List(U8), I128, Number.Sign -> Cursor.Scan([Integer(I128), Decimal(Number.Decimal), ..])
 parse_radix = |bytes, radix, sign| match bytes {
 	[b, ..] if valid_radix_digit(b, radix) => {
 		found = take_radix_digits(bytes, radix, 0)
-		rest = CharKind.finish_token(found.rest)?
-		Ok({ number: Integer(signed(found.value, sign)), rest: rest })
+		cursor = CharKind.finish_token(found.cursor)?
+		Ok({ value: Integer(signed(found.value, sign)), cursor: cursor })
 	}
 	_ => Err(Refused(RadixDigitExpected))
 }
 
 # Consumes a run of digit/underscore characters, returning the digits
 # (underscores dropped) as text.
-take_decimal_digits : List(U8) -> { digits : List(U8), rest : List(U8) }
+take_decimal_digits : List(U8) -> { digits : List(U8), cursor : List(U8) }
 take_decimal_digits = |bytes| {
-	go : List(U8), List(U8) -> { digits : List(U8), rest : List(U8) }
+	go : List(U8), List(U8) -> { digits : List(U8), cursor : List(U8) }
 	go = |acc, remaining| match remaining {
 		[b, .. as more] if CharKind.is_digit(b) => go(List.append(acc, b), more)
 		['_', .. as more] => go(acc, more)
-		_ => { digits: acc, rest: remaining }
+		_ => { digits: acc, cursor: remaining }
 	}
 	go([], bytes)
 }
 
-parse_decimal : List(U8), Number.Sign -> Try({ number : [Integer(I128), Decimal(Number.Decimal), ..], rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_decimal : List(U8), Number.Sign -> Cursor.Scan([Integer(I128), Decimal(Number.Decimal), ..])
 parse_decimal = |bytes, sign| {
 	int_part = take_decimal_digits(bytes)
 	# `begins` is what sends a text here, and it answers Bool.True only for a
@@ -112,46 +113,46 @@ parse_decimal = |bytes, sign| {
 		crash("a decimal number with no digits, which `begins` should have refused to call this on")
 	} else {
 		integer = Str.from_utf8_lossy(int_part.digits)
-		match int_part.rest {
+		match int_part.cursor {
 			['.', d, .. as more] => if CharKind.is_digit(d) {
 				frac = take_decimal_digits(List.prepend(more, d))
-				exp = parse_exponent(frac.rest)?
-				rest = CharKind.finish_token(exp.rest)?
+				exp = parse_exponent(frac.cursor)?
+				cursor = CharKind.finish_token(exp.cursor)?
 				Ok({
-					number: Decimal(
+					value: Decimal(
 						Finite({
 							sign: sign,
 							integer: integer,
 							fraction: Fraction(Str.from_utf8_lossy(frac.digits)),
-							exponent: exp.exponent,
+							exponent: exp.value,
 						}),
 					),
-					rest: rest,
+					cursor: cursor,
 				})
 			} else {
 				Err(Refused(FractionNeedsDigit))
 			}
 			['.', ..] => Err(Refused(FractionNeedsDigit))
 			_ => {
-				exp = parse_exponent(int_part.rest)?
-				rest = CharKind.finish_token(exp.rest)?
-				match exp.exponent {
+				exp = parse_exponent(int_part.cursor)?
+				cursor = CharKind.finish_token(exp.cursor)?
+				match exp.value {
 					# No point and no exponent: the digits are an exact integer.
 					NoExponent => {
 						magnitude = List.fold(int_part.digits, 0, |acc, b| acc * 10 + (b - '0').to_i128())
-						Ok({ number: Integer(signed(magnitude, sign)), rest: rest })
+						Ok({ value: Integer(signed(magnitude, sign)), cursor: cursor })
 					}
 					Exponent(_) =>
 						Ok({
-							number: Decimal(
+							value: Decimal(
 								Finite({
 									sign: sign,
 									integer: integer,
 									fraction: NoFraction,
-									exponent: exp.exponent,
+									exponent: exp.value,
 								}),
 							),
-							rest: rest,
+							cursor: cursor,
 						})
 				}
 			}
@@ -159,7 +160,7 @@ parse_decimal = |bytes, sign| {
 	}
 }
 
-parse_exponent : List(U8) -> Try({ exponent : [NoExponent, Exponent({ sign : Number.Sign, digits : Str })], rest : List(U8) }, [Refused(Refusal.Refusal), ..])
+parse_exponent : List(U8) -> Cursor.Scan([NoExponent, Exponent({ sign : Number.Sign, digits : Str })])
 parse_exponent = |bytes| match bytes {
 	[e, .. as more] if e == 'e' or e == 'E' => {
 		(sign, after_sign) = match more {
@@ -171,8 +172,8 @@ parse_exponent = |bytes| match bytes {
 		if List.is_empty(found.digits) {
 			Err(Refused(ExponentNeedsDigit))
 		} else {
-			Ok({ exponent: Exponent({ sign: sign, digits: Str.from_utf8_lossy(found.digits) }), rest: found.rest })
+			Ok({ value: Exponent({ sign: sign, digits: Str.from_utf8_lossy(found.digits) }), cursor: found.cursor })
 		}
 	}
-	_ => Ok({ exponent: NoExponent, rest: bytes })
+	_ => Ok({ value: NoExponent, cursor: bytes })
 }

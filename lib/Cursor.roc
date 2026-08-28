@@ -3,10 +3,22 @@
 # character is, Cursor reads that and hands back the position after it, so no
 # caller ever holds a byte length. A position is the suffix of the input
 # beginning at it, so any suffix is one and a scanner can start mid-document.
+# Scan is declared here for the same reason: it is a Cursor and one other thing.
 
 import CharKind
+import Refusal
 
 Cursor :: [].{
+	# What every scanner answers with: the thing it read, and the Cursor after it.
+	Scan(a) : Refusal.Or({ value : a, cursor : List(U8) })
+
+	# Rewraps a Scan's payload, leaving the Cursor where it was.
+	map : Scan(a), (a -> b) -> Scan(b)
+	map = |scan, f| {
+		found = scan?
+		Ok({ value: f(found.value), cursor: found.cursor })
+	}
+
 	# The character at the cursor, the bytes spelling it, and the position after
 	# it. At eof the cursor does not move.
 	next : List(U8) -> { kind : CharKind.Kind, taken : List(U8), cursor : List(U8) }
@@ -60,3 +72,14 @@ expect Cursor.take_while("\u(a0) x".to_utf8(), |k| k == Ws) == { taken: [0xc2, 0
 
 # Eof is the character of width zero, and a run that reaches it stops there.
 expect Cursor.skip_while(" ".to_utf8(), |k| k == Ws) == []
+
+# `map` rewrites the payload and nothing else: the Cursor stays where the scan
+# left it, and a Refusal passes through untouched.
+read_one : Cursor.Scan(U8)
+read_one = Ok({ value: 'a', cursor: ['b'] })
+
+refused_one : Cursor.Scan(U8)
+refused_one = Err(Refused(IdentifierExpected))
+
+expect Cursor.map(read_one, |b| b + 1) == Ok({ value: 'b', cursor: ['b'] })
+expect Cursor.map(refused_one, |b| b + 1) == refused_one
