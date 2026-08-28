@@ -110,7 +110,7 @@ parse_decimal = |bytes, sign| {
 	# `begins` is what sends a text here, and it answers Bool.True only for a
 	# digit or a sign then a digit; the radix prefixes leave before this.
 	if List.is_empty(int_part.digits) {
-		crash("a decimal number with no digits, which `begins` should have refused to call this on")
+		crash ("a decimal number with no digits, which `begins` should have refused to call this on")
 	} else {
 		integer = Str.from_utf8_lossy(int_part.digits)
 		match int_part.cursor {
@@ -154,7 +154,7 @@ parse_decimal = |bytes, sign| {
 							),
 							cursor: cursor,
 						})
-				}
+					}
 			}
 		}
 	}
@@ -177,3 +177,61 @@ parse_exponent = |bytes| match bytes {
 	}
 	_ => Ok({ value: NoExponent, cursor: bytes })
 }
+
+finite : Number.Sign, Str, [NoFraction, Fraction(Str)], [NoExponent, Exponent({ sign : Number.Sign, digits : Str })] -> Number.Decimal
+finite = |sign, integer, fraction, exponent| Finite({ sign: sign, integer: integer, fraction: fraction, exponent: exponent })
+
+# What sends a text here: a digit, or a sign and a digit. A leading point is
+# `almost_begins` instead — a spelling to refuse rather than a name to read.
+expect Number.begins("7".to_utf8())
+expect Number.begins("+7".to_utf8())
+expect Number.begins("-0x1".to_utf8())
+expect Bool.not(Number.begins("+a".to_utf8()))
+expect Bool.not(Number.begins(".5".to_utf8()))
+expect Number.almost_begins(".5".to_utf8())
+expect Number.almost_begins("-.5".to_utf8())
+expect Bool.not(Number.almost_begins("-1.5".to_utf8()))
+
+# Each radix, with the sign belonging to the number rather than to the digits.
+expect Number.parse("0xff".to_utf8()) == Ok({ value: Integer(255), cursor: [] })
+expect Number.parse("0o17".to_utf8()) == Ok({ value: Integer(15), cursor: [] })
+expect Number.parse("0b1010".to_utf8()) == Ok({ value: Integer(10), cursor: [] })
+expect Number.parse("-0xFF".to_utf8()) == Ok({ value: Integer(-255), cursor: [] })
+expect Number.parse("+0b11".to_utf8()) == Ok({ value: Integer(3), cursor: [] })
+
+# Underscores separate digits and are no part of the value.
+expect Number.parse("1_000".to_utf8()) == Ok({ value: Integer(1000), cursor: [] })
+expect Number.parse("0xdead_beef".to_utf8()) == Ok({ value: Integer(3735928559), cursor: [] })
+expect Number.parse("1_0.0_1e1_2".to_utf8())
+	==
+	Ok({ value: Decimal(finite(Positive, "10", Fraction("01"), Exponent({ sign: Positive, digits: "12" }))), cursor: [] })
+
+# No point and no exponent is an exact Integer; either one makes a Decimal, held
+# as its parts, so a thousand-digit exponent costs nothing.
+expect Number.parse("1.5".to_utf8()) == Ok({ value: Decimal(finite(Positive, "1", Fraction("5"), NoExponent)), cursor: [] })
+expect Number.parse("1e2".to_utf8())
+	==
+	Ok({ value: Decimal(finite(Positive, "1", NoFraction, Exponent({ sign: Positive, digits: "2" }))), cursor: [] })
+expect Number.parse("-1.0E-3".to_utf8())
+	==
+	Ok({ value: Decimal(finite(Negative, "1", Fraction("0"), Exponent({ sign: Negative, digits: "3" }))), cursor: [] })
+expect Number.parse("1.23E+1000".to_utf8())
+	==
+	Ok({ value: Decimal(finite(Positive, "1", Fraction("23"), Exponent({ sign: Positive, digits: "1000" }))), cursor: [] })
+
+# The cursor stops after the number, at the character that ended it.
+expect Number.parse("12 x".to_utf8()) == Ok({ value: Integer(12), cursor: [' ', 'x'] })
+expect Number.parse("12;".to_utf8()) == Ok({ value: Integer(12), cursor: [';'] })
+
+# The spellings a number refuses. An underscore may separate digits but cannot
+# stand in for the first one.
+expect Number.parse("0x".to_utf8()) == Err(Refused(RadixDigitExpected))
+expect Number.parse("0b2".to_utf8()) == Err(Refused(RadixDigitExpected))
+expect Number.parse("0o8".to_utf8()) == Err(Refused(RadixDigitExpected))
+expect Number.parse("0x_1".to_utf8()) == Err(Refused(RadixDigitExpected))
+expect Number.parse("1.".to_utf8()) == Err(Refused(FractionNeedsDigit))
+expect Number.parse("1.x".to_utf8()) == Err(Refused(FractionNeedsDigit))
+expect Number.parse("1e".to_utf8()) == Err(Refused(ExponentNeedsDigit))
+expect Number.parse("1e+".to_utf8()) == Err(Refused(ExponentNeedsDigit))
+expect Number.parse("1abc".to_utf8()) == Err(Refused(UnexpectedCharacterAfterToken))
+expect Number.parse("0x1g".to_utf8()) == Err(Refused(UnexpectedCharacterAfterToken))

@@ -186,7 +186,7 @@ consume_node_terminator = |bytes| match bytes {
 		if step.kind == Nl {
 			Ok(step.cursor)
 		} else {
-			crash("a node ended on a character that is not a node terminator")
+			crash ("a node ended on a character that is not a node terminator")
 		}
 	}
 }
@@ -395,41 +395,15 @@ parse_nodes = |bytes| {
 	go(bytes, [])
 }
 
-# A `\u{...}` escape inside a multi-line string. No corpus case reaches this
-# code: every recorded unicode escape sits in a single-line quoted string, which
-# never passes through the multi-line string's whitespace-escape pass. These say
-# what the corpus cannot.
-
-# The escape's `}` is missing, so the brace scan has no answer to give.
-expect Kdl.parse("node \"\"\"\n\\u{41\n\"\"\"\n") == Err(Refused(UnterminatedUnicodeEscape))
-
-# A `\` between the braces. Resolving it as a whitespace escape would join the
-# digits into `\u{41}` and decode `A`; the escape is one token and this is not
-# a KDL document.
-expect Kdl.parse("node \"\"\"\n\\u{4\\\n1}\n\"\"\"\n") == Err(Refused(UnterminatedUnicodeEscape))
-
-# A well-formed one still decodes, so neither refusal above is the scan simply
-# giving up on the whole branch.
-expect Kdl.parse("node \"\"\"\n\\u{41}\n\"\"\"\n") == Ok([plain("node", [untyped(Text("A"))], [])])
-
 # ---------------------------------------------------------------
-# The Refusals the corpus records no case for. Without these, a tag nothing
-# produces reads the same as one nothing can produce.
+# The Refusals this module owns and the corpus records no case for. A Spelling's
+# or a Number's are expected in the module that answers with them.
 # ---------------------------------------------------------------
-
-expect Kdl.parse("node 1e\n") == Err(Refused(ExponentNeedsDigit))
 
 # `.5` alone is read as a name and refused as one; only after `=` or an
 # annotation is it read as a number, which is where the spelling is refused.
 expect Kdl.parse("node k=.5\n") == Err(Refused(NumberNeedsIntegerDigit))
 
-# No trailing newline in either: a newline inside a single-line string is
-# refused for being a newline, before the string can run out.
-expect Kdl.parse("node \"abc") == Err(Refused(UnterminatedString))
-expect Kdl.parse("node #\"abc") == Err(Refused(UnterminatedRawString))
-
-expect Kdl.parse("node \"\"\"\nabc\n") == Err(Refused(UnterminatedMultilineString))
-expect Kdl.parse("node #x\n") == Err(Refused(RawStringExpectedAfterHash))
 expect Kdl.parse("/* x\nnode\n") == Err(Refused(UnterminatedBlockComment))
 expect Kdl.parse("node (a b)\n") == Err(Refused(UnclosedAnnotation))
 expect Kdl.parse("node {} /-foo\n") == Err(Refused(SlashdashNeedsChildrenBlock))

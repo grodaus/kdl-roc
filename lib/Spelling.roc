@@ -423,3 +423,98 @@ hex_digit_str = |n| match n {
 # indentation `dedent_lines` measures against. Empty input included.
 expect split_lines([]) == { content: [], last: [] }
 expect split_lines("a\n  ".to_utf8()) == { content: [['a']], last: [' ', ' '] }
+
+read : Str -> Cursor.Scan(Str)
+read = |source| Spelling.parse(source.to_utf8())
+
+# A bare identifier, and the cursor left at whatever ended it.
+expect read("foo") == Ok({ value: "foo", cursor: [] })
+expect read("foo bar") == Ok({ value: "foo", cursor: [' ', 'b', 'a', 'r'] })
+expect read("foo=1") == Ok({ value: "foo", cursor: ['=', '1'] })
+expect read("é") == Ok({ value: "é", cursor: [] })
+
+# Never a number and never a keyword: both are a Value's Body, so the spelling
+# is refused here rather than read as a name.
+expect read("1abc") == Err(Refused(IdentifierExpected))
+expect read("-1") == Err(Refused(IdentifierExpected))
+expect read(".5") == Err(Refused(IdentifierExpected))
+expect read("true") == Err(Refused(KeywordMustBeQuoted("true")))
+expect read("-inf") == Err(Refused(KeywordMustBeQuoted("-inf")))
+expect read("\"true\"") == Ok({ value: "true", cursor: [] })
+
+# A quoted string's escapes, including a whitespace escape spanning a run.
+expect read("\"a\\nb\"") == Ok({ value: "a\nb", cursor: [] })
+expect read("\"\\t\\r\\\\\\\"\\s\"") == Ok({ value: "\t\r\\\" ", cursor: [] })
+expect read("\"a\\   b\"") == Ok({ value: "ab", cursor: [] })
+expect read("\"\\u{41}\\u{1f600}\"") == Ok({ value: "A\u(1f600)", cursor: [] })
+
+expect read("\"\\q\"") == Err(Refused(UnknownEscape))
+expect read("\"\\u{d800}\"") == Err(Refused(UnicodeEscapeNotAScalar))
+expect read("\"\\u{110000}\"") == Err(Refused(UnicodeEscapeNotAScalar))
+expect read("\"\\u{1234567}\"") == Err(Refused(UnicodeEscapeTooLong))
+expect read("\"\\u{41\"") == Err(Refused(UnterminatedUnicodeEscape))
+expect read("\"abc") == Err(Refused(UnterminatedString))
+expect read("\"a\nb\"") == Err(Refused(IllegalCharacterInString))
+
+# A multi-line string's last line is the indentation every other line is
+# measured against, and it is not part of the value.
+expect read("\"\"\"\n  a\n  b\n  \"\"\"") == Ok({ value: "a\nb", cursor: [] })
+expect read("\"\"\"\n  a\n\n  b\n  \"\"\"") == Ok({ value: "a\n\nb", cursor: [] })
+expect read("\"\"\"x\n\"\"\"") == Err(Refused(MultilineNeedsNewlineAfterOpener))
+expect read("\"\"\"\n  a\n\"\"\"") == Ok({ value: "  a", cursor: [] })
+expect read("\"\"\"\n  a\n  x\"\"\"") == Err(Refused(MultilineFinalLineNotBlank))
+expect read("\"\"\"\n a\n  \"\"\"") == Err(Refused(MultilineIndentationMismatch))
+expect read("\"\"\"\nabc\n") == Err(Refused(UnterminatedMultilineString))
+
+# A `\u{...}` inside a multi-line string, which is the one escape the
+# whitespace-escape pass has to carry through whole. The corpus records no such
+# case: every recorded unicode escape sits in a single-line quoted string.
+
+# The escape's `}` is missing, so the brace scan has no answer to give.
+expect read("\"\"\"\n\\u{41\n\"\"\"") == Err(Refused(UnterminatedUnicodeEscape))
+
+# A `\` between the braces. Resolving it as a whitespace escape would join the
+# digits into `\u{41}` and decode `A`; the escape is one token, and this is not
+# a spelling.
+expect read("\"\"\"\n\\u{4\\\n1}\n\"\"\"") == Err(Refused(UnterminatedUnicodeEscape))
+
+# A well-formed one still decodes, so neither refusal above is the scan simply
+# giving up on the whole branch.
+expect read("\"\"\"\n\\u{41}\n\"\"\"") == Ok({ value: "A", cursor: [] })
+
+# A raw string decodes nothing: a backslash is a backslash, and the hashes say
+# where it ends.
+expect read("#\"a\\nb\"#") == Ok({ value: "a\\nb", cursor: [] })
+expect read("##\"a\"#b\"##") == Ok({ value: "a\"#b", cursor: [] })
+expect read("#\"\"\"\n  a\\n\n  \"\"\"#") == Ok({ value: "a\\n", cursor: [] })
+expect read("#\"a\nb\"#") == Err(Refused(NewlineInSingleLineRawString))
+expect read("#\"abc") == Err(Refused(UnterminatedRawString))
+expect read("#x") == Err(Refused(RawStringExpectedAfterHash))
+expect read("#\"\"\"x\n\"\"\"#") == Err(Refused(RawMultilineNeedsNewlineAfterOpener))
+
+# What `print` leaves bare is what `parse` reads back as a bare identifier;
+# everything else is quoted, and a character no bare identifier may carry is
+# written as an escape.
+expect Spelling.print("foo") == "foo"
+expect Spelling.print("é") == "é"
+expect Spelling.print("true") == "\"true\""
+expect Spelling.print("1") == "\"1\""
+expect Spelling.print("a b") == "\"a b\""
+expect Spelling.print("") == "\"\""
+expect Spelling.print("a\nb\t\"\\") == "\"a\\nb\\t\\\"\\\\\""
+expect Spelling.print("\u(a0)") == "\"\\u{a0}\""
+
+# The pair as a round trip, which is the one rule the module reads twice.
+round_trips : Str -> Bool
+round_trips = |s| read(Spelling.print(s)) == Ok({ value: s, cursor: [] })
+
+expect round_trips("foo")
+expect round_trips("é")
+expect round_trips("true")
+expect round_trips("-1")
+expect round_trips("")
+expect round_trips("a b")
+expect round_trips("a\nb")
+expect round_trips("\u(a0)")
+expect round_trips("\"\\")
+expect round_trips("#\"")
