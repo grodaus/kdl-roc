@@ -183,7 +183,7 @@ parse_tail = |bytes, tail, phase| {
 					Err(Refused(SecondChildrenBlock))
 				} else {
 					found = parse_children(after_space)?
-					parse_tail(found.cursor, { args: tail.args, props: tail.props, children: found.value }, ChildrenRead)
+					parse_tail(found.cursor, { ..tail, children: found.value }, ChildrenRead)
 				}
 			['/', '-', .. as more] => {
 				after_dash = Space.skip(more, LineSpace)?
@@ -211,8 +211,8 @@ parse_tail = |bytes, tail, phase| {
 				if phase == Entries {
 					found = parse_entry(after_space)?
 					next = match found.value {
-						Arg(v) => { args: List.append(tail.args, v), props: tail.props, children: tail.children }
-						Prop(p) => { args: tail.args, props: List.append(tail.props, p), children: tail.children }
+						Arg(v) => { ..tail, args: List.append(tail.args, v) }
+						Prop(p) => { ..tail, props: List.append(tail.props, p) }
 					}
 					parse_tail(found.cursor, next, Entries)
 				} else {
