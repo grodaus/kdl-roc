@@ -1,52 +1,16 @@
-# The KDL document model, and reading a source text into one. Printing a
-# Document back is the Canonical form's, and lives in Canonical.roc.
+# Reading a source text into a Document. What a Document is belongs to
+# Document.roc, and printing one back to Canonical.roc.
 
 import CharKind
 import Cursor
+import Document
 import Refusal
 import Space
 import Spelling
 import Number
 
 Kdl :: [].{
-	Document : List(Node)
-
-	# `(name)` in front of a node or a value. Its own type because absent and
-	# present-but-empty are different documents, and the second is refused.
-	Annotation : [Untyped, Typed(Str)]
-
-	# Nominal rather than an alias: a node holds its children, and a record
-	# alias cannot mention itself.
-	Node := {
-		ty : Annotation,
-		name : Str,
-		args : List(Value),
-		props : List(Prop),
-		children : List(Node),
-	}.{
-		is_eq : _
-	}
-
-	Prop : { key : Str, value : Value }
-
-	Value : { ty : Annotation, body : Body }
-
-	Sign : Number.Sign
-
-	# A decimal literal is kept as its digits rather than an F64: the corpus
-	# requires `1.23E+1000` to round-trip, and no float type holds that
-	# magnitude.
-	Decimal : Number.Decimal
-
-	Body : [
-		Text(Str),
-		Integer(I128),
-		Decimal(Decimal),
-		Boolean(Bool),
-		Null,
-	]
-
-	parse : Str -> Try(Document, [Refused(Refusal.Refusal), ..])
+	parse : Str -> Try(Document.Document, [Refused(Refusal.Refusal), ..])
 	parse = |source| {
 		bytes = source.to_utf8()
 		without_bom = match bytes {
@@ -91,7 +55,7 @@ scan_node_end = |bytes| match bytes {
 
 # bytes starts with '#': one of the six keywords, or a raw string, which opens
 # with '#' too.
-parse_hash_value : List(U8) -> Cursor.Scan(Kdl.Body)
+parse_hash_value : List(U8) -> Cursor.Scan(Document.Body)
 parse_hash_value = |bytes| match bytes {
 	['#', 't', 'r', 'u', 'e', .. as more] => keyword_body(Boolean(Bool.True), more)
 	['#', 'f', 'a', 'l', 's', 'e', .. as more] => keyword_body(Boolean(Bool.False), more)
@@ -102,13 +66,13 @@ parse_hash_value = |bytes| match bytes {
 	_ => Cursor.map(Spelling.parse(bytes), |s| Text(s))
 }
 
-keyword_body : Kdl.Body, List(U8) -> Cursor.Scan(Kdl.Body)
+keyword_body : Document.Body, List(U8) -> Cursor.Scan(Document.Body)
 keyword_body = |body, after| {
 	cursor = CharKind.finish_token(after)?
 	Ok({ value: body, cursor: cursor })
 }
 
-parse_type_annotation : List(U8) -> Cursor.Scan(Kdl.Annotation)
+parse_type_annotation : List(U8) -> Cursor.Scan(Document.Annotation)
 parse_type_annotation = |bytes| match bytes {
 	['(', .. as more] => {
 		after_ws = Space.skip(more, NodeSpace)?
@@ -122,7 +86,7 @@ parse_type_annotation = |bytes| match bytes {
 	_ => Ok({ value: Untyped, cursor: bytes })
 }
 
-parse_body : List(U8) -> Cursor.Scan(Kdl.Body)
+parse_body : List(U8) -> Cursor.Scan(Document.Body)
 parse_body = |bytes| match bytes {
 	['#', ..] => parse_hash_value(bytes)
 	# A quoted string needs no case of its own: `begins` and `almost_begins`
@@ -137,7 +101,7 @@ parse_body = |bytes| match bytes {
 		}
 	}
 
-parse_value : List(U8) -> Cursor.Scan(Kdl.Value)
+parse_value : List(U8) -> Cursor.Scan(Document.Value)
 parse_value = |bytes| {
 	ann = parse_type_annotation(bytes)?
 	after_ws = Space.skip(ann.cursor, NodeSpace)?
@@ -149,7 +113,7 @@ parse_value = |bytes| {
 # Nodes.
 # ---------------------------------------------------------------
 
-EntryKind : [ArgEntry(Kdl.Value), PropEntry(Kdl.Prop)]
+EntryKind : [ArgEntry(Document.Value), PropEntry(Document.Prop)]
 
 parse_prop_or_arg : List(U8) -> Cursor.Scan(EntryKind)
 parse_prop_or_arg = |bytes| {
@@ -175,7 +139,7 @@ parse_prop_or_arg = |bytes| {
 	}
 }
 
-NodeOutcome : [Kept(Kdl.Node), Discarded]
+NodeOutcome : [Kept(Document.Node), Discarded]
 
 parse_base_node : List(U8) -> Cursor.Scan(NodeOutcome)
 parse_base_node = |bytes| {
@@ -188,7 +152,7 @@ parse_base_node = |bytes| {
 	name = Spelling.parse(after_ws)?
 	entries = parse_entries(name.cursor, [], [])?
 	found_children = parse_children_phase(entries.cursor, [], Bool.False)?
-	node = Node.{ ty: ann.value, name: name.value, args: entries.value.args, props: entries.value.props, children: found_children.value }
+	node = Document.Node.{ ty: ann.value, name: name.value, args: entries.value.args, props: entries.value.props, children: found_children.value }
 	outcome = if slashdashed {
 		Discarded
 	} else {
@@ -201,7 +165,7 @@ parse_base_node = |bytes| {
 # block — any number of slashdashed ones around at most one real one — comes
 # last. Once any children marker (real or slashdashed) has been seen, no further
 # args or props are allowed: `foo123{bar}foo` is refused for exactly this reason.
-parse_entries : List(U8), List(Kdl.Value), List(Kdl.Prop) -> Cursor.Scan({ args : List(Kdl.Value), props : List(Kdl.Prop) })
+parse_entries : List(U8), List(Document.Value), List(Document.Prop) -> Cursor.Scan({ args : List(Document.Value), props : List(Document.Prop) })
 parse_entries = |bytes, args, props| {
 	after_space = Space.skip(bytes, NodeSpace)?
 	match after_space {
@@ -229,7 +193,7 @@ parse_entries = |bytes, args, props| {
 	}
 }
 
-parse_children_phase : List(U8), List(Kdl.Node), Bool -> Cursor.Scan(List(Kdl.Node))
+parse_children_phase : List(U8), List(Document.Node), Bool -> Cursor.Scan(List(Document.Node))
 parse_children_phase = |bytes, children, has_real| {
 	after_space = Space.skip(bytes, NodeSpace)?
 	match scan_node_end(after_space) {
@@ -258,7 +222,7 @@ parse_children_phase = |bytes, children, has_real| {
 }
 
 # bytes starts with '{'.
-parse_children : List(U8) -> Cursor.Scan(List(Kdl.Node))
+parse_children : List(U8) -> Cursor.Scan(List(Document.Node))
 parse_children = |bytes| {
 	found = parse_nodes(List.drop_first(bytes, 1))?
 	match found.cursor {
@@ -267,9 +231,9 @@ parse_children = |bytes| {
 	}
 }
 
-parse_nodes : List(U8) -> Cursor.Scan(List(Kdl.Node))
+parse_nodes : List(U8) -> Cursor.Scan(List(Document.Node))
 parse_nodes = |bytes| {
-	go : List(U8), List(Kdl.Node) -> Cursor.Scan(List(Kdl.Node))
+	go : List(U8), List(Document.Node) -> Cursor.Scan(List(Document.Node))
 	go = |remaining, acc| {
 		after_space = Space.skip(remaining, LineSpace)?
 		match after_space {
@@ -312,15 +276,9 @@ expect Kdl.parse("node\n}\n") == Err(Refused(TrailingContent))
 # parse that got the shape right from one whose mistake the printer undoes.
 # ---------------------------------------------------------------
 
-untyped : Kdl.Body -> Kdl.Value
-untyped = |body| { ty: Untyped, body: body }
-
-plain : Str, List(Kdl.Value), List(Kdl.Prop) -> Kdl.Node
-plain = |name, args, props| Node.{ ty: Untyped, name: name, args: args, props: props, children: [] }
-
 # The Slashdash takes the Arg after it and nothing else, so the surviving Args
 # are the first and the third. Printing shows two Args either way.
-expect Kdl.parse("node 1 /-2 3\n") == Ok([plain("node", [untyped(Integer(1)), untyped(Integer(3))], [])])
+expect Kdl.parse("node 1 /-2 3\n") == Ok([Document.node("node", [Document.value(Integer(1)), Document.value(Integer(3))], [])])
 
 # Source order, undeduped: canonicalization sorts by key and keeps the last of a
 # repeated one, so `b=1 a=2 b=3` prints as `a=2 b=3` no matter which of the
@@ -328,13 +286,13 @@ expect Kdl.parse("node 1 /-2 3\n") == Ok([plain("node", [untyped(Integer(1)), un
 expect Kdl.parse("node b=1 a=2 b=3\n")
 	==
 	Ok([
-		plain(
+		Document.node(
 			"node",
 			[],
 			[
-				{ key: "b", value: untyped(Integer(1)) },
-				{ key: "a", value: untyped(Integer(2)) },
-				{ key: "b", value: untyped(Integer(3)) },
+				{ key: "b", value: Document.value(Integer(1)) },
+				{ key: "a", value: Document.value(Integer(2)) },
+				{ key: "b", value: Document.value(Integer(3)) },
 			],
 		),
 	])
@@ -344,7 +302,7 @@ expect Kdl.parse("node b=1 a=2 b=3\n")
 expect Kdl.parse("(a)node (c)1 k=(d)2\n")
 	==
 	Ok([
-		Node.{
+		Document.Node.{
 			ty: Typed("a"),
 			name: "node",
 			args: [{ ty: Typed("c"), body: Integer(1) }],
@@ -356,10 +314,10 @@ expect Kdl.parse("(a)node (c)1 k=(d)2\n")
 # A Slashdashed children block is parsed and thrown away, so the Node keeps the
 # real one — and a Node with an empty block has no children to distinguish it
 # from a Node with no block at all.
-expect Kdl.parse("node /-{ a } { b }\n") == Ok([Node.{ ty: Untyped, name: "node", args: [], props: [], children: [plain("b", [], [])] }])
-expect Kdl.parse("node {}\n") == Ok([plain("node", [], [])])
+expect Kdl.parse("node /-{ a } { b }\n") == Ok([Document.Node.{ ty: Untyped, name: "node", args: [], props: [], children: [Document.node("b", [], [])] }])
+expect Kdl.parse("node {}\n") == Ok([Document.node("node", [], [])])
 
 # An Annotation holds Node space around its name (spec grammar,
 # `type := '(' node-space* string node-space* ')'`), so an Escline may join its
 # two lines.
-expect Kdl.parse("(\\\n  a\\\n)node\n") == Ok([Node.{ ty: Typed("a"), name: "node", args: [], props: [], children: [] }])
+expect Kdl.parse("(\\\n  a\\\n)node\n") == Ok([Document.Node.{ ty: Typed("a"), name: "node", args: [], props: [], children: [] }])

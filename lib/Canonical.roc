@@ -1,16 +1,16 @@
 # The Canonical form (CONTEXT.md, Language) of a Document: every rule the
-# Corpus judges a printed Document by, and nothing that reads one. It imports
-# Kdl rather than the other way round, so a consumer that only parses never
-# compiles this in.
+# Corpus judges a printed Document by, and nothing that reads one. It reaches
+# the model through Document and never through Kdl, so a consumer that only
+# prints never compiles the parser in.
 
-import Kdl
+import Document
 import Spelling
 
 Canonical :: [].{
 	# An empty Document still prints as a single newline, per the Corpus
 	# (`empty.kdl`, `just_space.kdl`, ...): "a newline after the last node"
 	# holds even when there is no last node.
-	print : Kdl.Document -> Str
+	print : Document.Document -> Str
 	print = |document| if List.is_empty(document) {
 		"\n"
 	} else {
@@ -32,7 +32,7 @@ compare_bytes = |a, b| match (a, b) {
 	}
 }
 
-print_annotation : Kdl.Annotation -> Str
+print_annotation : Document.Annotation -> Str
 print_annotation = |ann| match ann {
 	Untyped => ""
 	Typed(s) => "(${Spelling.print(s)})"
@@ -48,13 +48,13 @@ strip_leading_zeros = |digits| {
 	Str.from_utf8_lossy(go(digits.to_utf8()))
 }
 
-print_fraction : [NoFraction, Fraction(Str)] -> Str
+print_fraction : Document.Fraction -> Str
 print_fraction = |fraction| match fraction {
 	NoFraction => ""
 	Fraction(digits) => ".${digits}"
 }
 
-print_exponent : [NoExponent, Exponent({ sign : Kdl.Sign, digits : Str })] -> Str
+print_exponent : Document.Exponent -> Str
 print_exponent = |exponent| match exponent {
 	NoExponent => ""
 	# The exponent's sign is written even when the source omitted a `+`: the
@@ -68,7 +68,7 @@ print_exponent = |exponent| match exponent {
 	}
 }
 
-print_decimal : Kdl.Decimal -> Str
+print_decimal : Document.Decimal -> Str
 print_decimal = |decimal| match decimal {
 	Infinite(Positive) => "#inf"
 	Infinite(Negative) => "#-inf"
@@ -82,7 +82,7 @@ print_decimal = |decimal| match decimal {
 	}
 }
 
-print_body : Kdl.Body -> Str
+print_body : Document.Body -> Str
 print_body = |body| match body {
 	Text(s) => Spelling.print(s)
 	Integer(i) => i.to_str()
@@ -92,13 +92,13 @@ print_body = |body| match body {
 	Null => "#null"
 }
 
-print_value : Kdl.Value -> Str
+print_value : Document.Value -> Str
 print_value = |v| "${print_annotation(v.ty)}${print_body(v.body)}"
 
-dedupe_props : List(Kdl.Prop) -> List(Kdl.Prop)
+dedupe_props : List(Document.Prop) -> List(Document.Prop)
 dedupe_props = |props| List.fold(props, [], |acc, p| List.append(List.keep_if(acc, |e| e.key != p.key), p))
 
-sorted_props : List(Kdl.Prop) -> List(Kdl.Prop)
+sorted_props : List(Document.Prop) -> List(Document.Prop)
 sorted_props = |props| List.sort_with(dedupe_props(props), |a, b| compare_bytes(a.key.to_utf8(), b.key.to_utf8()))
 
 indent_of : U64 -> Str
@@ -108,7 +108,7 @@ indent_of = |depth| if depth == 0 {
 	"    ${indent_of(depth - 1)}"
 }
 
-print_node : Kdl.Node, U64 -> Str
+print_node : Document.Node, U64 -> Str
 print_node = |node, depth| {
 	indent = indent_of(depth)
 	head_parts = List.concat(
@@ -130,13 +130,7 @@ print_node = |node, depth| {
 # agreeing on the same mistake.
 # ---------------------------------------------------------------
 
-untyped : Kdl.Body -> Kdl.Value
-untyped = |body| { ty: Untyped, body: body }
-
-plain : Str, List(Kdl.Value), List(Kdl.Prop) -> Kdl.Node
-plain = |name, args, props| Kdl.Node.{ ty: Untyped, name: name, args: args, props: props, children: [] }
-
-finite : Kdl.Sign, Str, [NoFraction, Fraction(Str)], [NoExponent, Exponent({ sign : Kdl.Sign, digits : Str })] -> Kdl.Body
+finite : Document.Sign, Str, Document.Fraction, Document.Exponent -> Document.Body
 finite = |sign, integer, fraction, exponent| Decimal(Finite({ sign: sign, integer: integer, fraction: fraction, exponent: exponent }))
 
 # A Document with no Nodes is still a newline.
@@ -144,13 +138,13 @@ expect Canonical.print([]) == "\n"
 
 # Props sort by key and the last spelling of a key wins.
 expect Canonical.print([
-	plain(
+	Document.node(
 		"node",
 		[],
 		[
-			{ key: "b", value: untyped(Integer(1)) },
-			{ key: "a", value: untyped(Integer(2)) },
-			{ key: "b", value: untyped(Integer(3)) },
+			{ key: "b", value: Document.value(Integer(1)) },
+			{ key: "a", value: Document.value(Integer(2)) },
+			{ key: "b", value: Document.value(Integer(3)) },
 		],
 	),
 ])
@@ -159,12 +153,12 @@ expect Canonical.print([
 
 # Four spaces per depth, and the closing brace sits at the parent's depth.
 expect Canonical.print([
-	Kdl.Node.{
+	Document.Node.{
 		ty: Untyped,
 		name: "a",
 		args: [],
 		props: [],
-		children: [Kdl.Node.{ ty: Untyped, name: "b", args: [], props: [], children: [plain("c", [], [])] }],
+		children: [Document.Node.{ ty: Untyped, name: "b", args: [], props: [], children: [Document.node("c", [], [])] }],
 	},
 ])
 	==
@@ -172,8 +166,8 @@ expect Canonical.print([
 
 # An exponent's sign is written both ways; a positive one has no spelling in
 # any source text, so only a hand-built Document can ask for it.
-expect Canonical.print([plain("node", [untyped(finite(Positive, "1", Fraction("5"), Exponent({ sign: Positive, digits: "10" })))], [])]) == "node 1.5E+10\n"
-expect Canonical.print([plain("node", [untyped(finite(Negative, "1", NoFraction, Exponent({ sign: Negative, digits: "07" })))], [])]) == "node -1E-7\n"
+expect Canonical.print([Document.node("node", [Document.value(finite(Positive, "1", Fraction("5"), Exponent({ sign: Positive, digits: "10" })))], [])]) == "node 1.5E+10\n"
+expect Canonical.print([Document.node("node", [Document.value(finite(Negative, "1", NoFraction, Exponent({ sign: Negative, digits: "07" })))], [])]) == "node -1E-7\n"
 
 # The keywords are Decimals that spell as themselves.
-expect Canonical.print([plain("node", [untyped(Decimal(Infinite(Negative))), untyped(Decimal(NotANumber))], [])]) == "node #-inf #nan\n"
+expect Canonical.print([Document.node("node", [Document.value(Decimal(Infinite(Negative))), Document.value(Decimal(NotANumber))], [])]) == "node #-inf #nan\n"

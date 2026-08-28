@@ -3,10 +3,10 @@
 The KDL document language as a pure Roc package: bytes in, a Document out, and a
 Document back to bytes. Most terms here are the KDL spec's own words and are not
 kdl-roc's to change; where the code shortens one (`arg` for the spec's
-"argument"), the short form is the term and the spec's is noted. Canonical form,
-CharKind, Cursor, Escape, Spelling, Number and Refusal are terms below and also
-the modules that own them; a consumer imports Kdl to read and Canonical to
-write.
+"argument"), the short form is the term and the spec's is noted. Document,
+Canonical form, CharKind, Cursor, Escape, Spelling, Number and Refusal are terms
+below and also the modules that own them; a consumer imports Kdl to read,
+Canonical to write, and Document for the model both of those speak in.
 
 ## Language
 
@@ -14,7 +14,9 @@ write.
 Every Node a source text holds, in the order it holds them. What `parse`
 answers with and what `print` accepts. Two Documents compare with `==` — Node
 derives `is_eq` — so a test may assert the shape `parse` answered with instead of
-its Canonical form.
+its Canonical form. The Document module owns this and every type under it, and
+reads no source text and spells none, so neither direction can change the model
+by itself.
 _Avoid_: tree, AST, root.
 
 **Node**:

@@ -9,21 +9,18 @@ import Refusal
 Number :: [].{
 	Sign : [Positive, Negative]
 
+	Fraction : [NoFraction, Fraction(Str)]
+
+	Exponent : [NoExponent, Exponent({ sign : Sign, digits : Str })]
+
+	# The parts a finite Decimal is held as, named so that every signature
+	# mentioning one spells it the same way.
+	Parts : { sign : Sign, integer : Str, fraction : Fraction, exponent : Exponent }
+
 	# A Decimal's parts, unspelled — how they read back is the Canonical form's
 	# to decide. `#inf`, `#-inf` and `#nan` are keywords rather than numbers, so
 	# `parse` never answers with them, but they land in the same Body slot.
-	Decimal : [
-		Finite(
-			{
-				sign : Sign,
-				integer : Str,
-				fraction : [NoFraction, Fraction(Str)],
-				exponent : [NoExponent, Exponent({ sign : Sign, digits : Str })],
-			},
-		),
-		Infinite(Sign),
-		NotANumber,
-	]
+	Decimal : [Finite(Parts), Infinite(Sign), NotANumber]
 
 	# A number here, so a Value must be read as one rather than as a string.
 	begins : List(U8) -> Bool
@@ -160,7 +157,7 @@ parse_decimal = |bytes, sign| {
 	}
 }
 
-parse_exponent : List(U8) -> Cursor.Scan([NoExponent, Exponent({ sign : Number.Sign, digits : Str })])
+parse_exponent : List(U8) -> Cursor.Scan(Number.Exponent)
 parse_exponent = |bytes| match bytes {
 	[e, .. as more] if e == 'e' or e == 'E' => {
 		(sign, after_sign) = match more {
@@ -178,7 +175,7 @@ parse_exponent = |bytes| match bytes {
 	_ => Ok({ value: NoExponent, cursor: bytes })
 }
 
-finite : Number.Sign, Str, [NoFraction, Fraction(Str)], [NoExponent, Exponent({ sign : Number.Sign, digits : Str })] -> Number.Decimal
+finite : Number.Sign, Str, Number.Fraction, Number.Exponent -> Number.Decimal
 finite = |sign, integer, fraction, exponent| Finite({ sign: sign, integer: integer, fraction: fraction, exponent: exponent })
 
 # What sends a text here: a digit, or a sign and a digit. A leading point is
