@@ -26,7 +26,9 @@ _Avoid_: element, tag, entry (a distinct term below).
 
 **Entry**:
 One Arg or Prop given to a Node. The two are one term because the parser cannot
-know which it has until it has read past the name.
+know which it has until it has read past the name, and the Kdl module is the
+only one that holds an Entry: a Node keeps its Args and Props apart, so nothing
+downstream of the reader has one.
 _Avoid_: field, attribute, item.
 
 **Arg**:

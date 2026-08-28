@@ -113,10 +113,13 @@ parse_value = |bytes| {
 # Nodes.
 # ---------------------------------------------------------------
 
-EntryKind : [ArgEntry(Document.Value), PropEntry(Document.Prop)]
+# An Entry is the reader's alone: a Node holds its Args and Props apart, and
+# this exists for the stretch in which the scanner has read a name and cannot
+# yet say which of the two it has.
+Entry : [Arg(Document.Value), Prop(Document.Prop)]
 
-parse_prop_or_arg : List(U8) -> Cursor.Scan(EntryKind)
-parse_prop_or_arg = |bytes| {
+parse_entry : List(U8) -> Cursor.Scan(Entry)
+parse_entry = |bytes| {
 	# A key is a string and nothing else, so an annotation, a keyword, a raw
 	# string, or a number can only be an arg.
 	must_be_arg = match bytes {
@@ -124,7 +127,7 @@ parse_prop_or_arg = |bytes| {
 		_ => Number.begins(bytes)
 	}
 	if must_be_arg {
-		Cursor.map(parse_value(bytes), |v| ArgEntry(v))
+		Cursor.map(parse_value(bytes), |v| Arg(v))
 	} else {
 		key = Spelling.parse(bytes)?
 		after_ws = Space.skip(key.cursor, NodeSpace)?
@@ -132,9 +135,9 @@ parse_prop_or_arg = |bytes| {
 			['=', .. as more] => {
 				after_ws2 = Space.skip(more, NodeSpace)?
 				v = parse_value(after_ws2)?
-				Ok({ value: PropEntry({ key: key.value, value: v.value }), cursor: v.cursor })
+				Ok({ value: Prop({ key: key.value, value: v.value }), cursor: v.cursor })
 			}
-			_ => Ok({ value: ArgEntry({ ty: Untyped, body: Text(key.value) }), cursor: key.cursor })
+			_ => Ok({ value: Arg({ ty: Untyped, body: Text(key.value) }), cursor: key.cursor })
 		}
 	}
 }
@@ -175,7 +178,7 @@ parse_entries = |bytes, args, props| {
 			match after_dash {
 				['{', ..] => Ok({ value: { args: args, props: props }, cursor: after_space })
 				_ => {
-					found = parse_prop_or_arg(after_dash)?
+					found = parse_entry(after_dash)?
 					parse_entries(found.cursor, args, props)
 				}
 			}
@@ -183,10 +186,10 @@ parse_entries = |bytes, args, props| {
 		_ => match scan_node_end(after_space) {
 			Ended(_) => Ok({ value: { args: args, props: props }, cursor: after_space })
 			NotEnded => {
-				found = parse_prop_or_arg(after_space)?
+				found = parse_entry(after_space)?
 				match found.value {
-					ArgEntry(v) => parse_entries(found.cursor, List.append(args, v), props)
-					PropEntry(p) => parse_entries(found.cursor, args, List.append(props, p))
+					Arg(v) => parse_entries(found.cursor, List.append(args, v), props)
+					Prop(p) => parse_entries(found.cursor, args, List.append(props, p))
 				}
 			}
 		}
