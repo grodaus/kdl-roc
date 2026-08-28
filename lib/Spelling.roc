@@ -292,13 +292,70 @@ expect read("\"a\nb\"") == Err(Refused(IllegalCharacterInString))
 
 # A multi-line string's last line is the indentation every other line is
 # measured against, and it is not part of the value.
-expect read("\"\"\"\n  a\n  b\n  \"\"\"") == Ok({ value: "a\nb", cursor: [] })
-expect read("\"\"\"\n  a\n\n  b\n  \"\"\"") == Ok({ value: "a\n\nb", cursor: [] })
-expect read("\"\"\"x\n\"\"\"") == Err(Refused(MultilineNeedsNewlineAfterOpener))
-expect read("\"\"\"\n  a\n\"\"\"") == Ok({ value: "  a", cursor: [] })
-expect read("\"\"\"\n  a\n  x\"\"\"") == Err(Refused(MultilineFinalLineNotBlank))
-expect read("\"\"\"\n a\n  \"\"\"") == Err(Refused(MultilineIndentationMismatch))
-expect read("\"\"\"\nabc\n") == Err(Refused(UnterminatedMultilineString))
+expect
+	read(
+		\\"""
+		\\  a
+		\\  b
+		\\  """
+		,
+	)
+		== Ok({ value: "a\nb", cursor: [] })
+
+expect
+	read(
+		\\"""
+		\\  a
+		\\
+		\\  b
+		\\  """
+		,
+	)
+		== Ok({ value: "a\n\nb", cursor: [] })
+
+expect
+	read(
+		\\"""x
+		\\"""
+		,
+	)
+		== Err(Refused(MultilineNeedsNewlineAfterOpener))
+
+expect
+	read(
+		\\"""
+		\\  a
+		\\"""
+		,
+	)
+		== Ok({ value: "  a", cursor: [] })
+
+expect
+	read(
+		\\"""
+		\\  a
+		\\  x"""
+		,
+	)
+		== Err(Refused(MultilineFinalLineNotBlank))
+
+expect
+	read(
+		\\"""
+		\\ a
+		\\  """
+		,
+	)
+		== Err(Refused(MultilineIndentationMismatch))
+
+expect
+	read(
+		\\"""
+		\\abc
+		\\
+		,
+	)
+		== Err(Refused(UnterminatedMultilineString))
 
 # A `\u{...}` inside a multi-line string, which is the one escape the
 # whitespace-escape pass has to carry through whole. The corpus records no such
@@ -324,7 +381,13 @@ expect read("#\"\"\"\n  a\\n\n  \"\"\"#") == Ok({ value: "a\\n", cursor: [] })
 expect read("#\"a\nb\"#") == Err(Refused(NewlineInSingleLineRawString))
 expect read("#\"abc") == Err(Refused(UnterminatedRawString))
 expect read("#x") == Err(Refused(RawStringExpectedAfterHash))
-expect read("#\"\"\"x\n\"\"\"#") == Err(Refused(RawMultilineNeedsNewlineAfterOpener))
+expect
+	read(
+		\\#"""x
+		\\"""#
+		,
+	)
+		== Err(Refused(RawMultilineNeedsNewlineAfterOpener))
 
 # What `print` leaves bare is what `parse` reads back as a bare identifier;
 # everything else is quoted, and a character no bare identifier may carry is
@@ -340,9 +403,30 @@ expect Spelling.print("\u(a0)") == "\"\\u{a0}\""
 
 # The multi-line form writes what `dedent` reads back: the closer's indentation
 # on every line, and nothing of it in the value.
-expect Spelling.print_multiline("a\nb", "    ") == "\"\"\"\n    a\n    b\n    \"\"\""
-expect Spelling.print_multiline("a\n\nb", "  ") == "\"\"\"\n  a\n\n  b\n  \"\"\""
-expect Spelling.print_multiline("a\n", "") == "\"\"\"\na\n\n\"\"\""
+expect
+	Spelling.print_multiline("a\nb", "    ")
+		==
+		\\"""
+		\\    a
+		\\    b
+		\\    """
+
+expect
+	Spelling.print_multiline("a\n\nb", "  ")
+		==
+		\\"""
+		\\  a
+		\\
+		\\  b
+		\\  """
+
+expect
+	Spelling.print_multiline("a\n", "")
+		==
+		\\"""
+		\\a
+		\\
+		\\"""
 
 # A line of only spaces is blank to `dedent`, so it is not written as one.
 expect Spelling.print_multiline("a\n  ", "") == "\"\"\"\na\n\\u{20} \n\"\"\""

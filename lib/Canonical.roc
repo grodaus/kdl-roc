@@ -192,7 +192,12 @@ expect Canonical.print([
 	},
 ])
 	==
-	"a {\n    b {\n        c\n    }\n}\n"
+	\\a {
+	\\    b {
+	\\        c
+	\\    }
+	\\}
+	\\
 
 # An exponent's sign is written both ways; a positive one has no spelling in
 # any source text, so only a hand-built Document can ask for it.
@@ -206,7 +211,14 @@ expect Canonical.print([Document.node("node", [Document.value(Decimal(Infinite(N
 # newline: everything else the Corpus judges is the same text.
 expect Canonical.print_pretty([], Spaces(4)) == "\n"
 expect Canonical.print([Document.node("node", [Document.value(Text("a\nb"))], [])]) == "node \"a\\nb\"\n"
-expect Canonical.print_pretty([Document.node("node", [Document.value(Text("a\nb"))], [])], Spaces(4)) == "node \"\"\"\n    a\n    b\n    \"\"\"\n"
+expect
+	Canonical.print_pretty([Document.node("node", [Document.value(Text("a\nb"))], [])], Spaces(4))
+		==
+		\\node """
+		\\    a
+		\\    b
+		\\    """
+		\\
 expect Canonical.print_pretty([Document.node("node", [Document.value(Text("ab"))], [])], Spaces(4)) == "node ab\n"
 
 # A Prop's Value gets it too, and a Node one level in closes at that level.
@@ -221,13 +233,40 @@ nested_text = [
 	},
 ]
 
-expect Canonical.print_pretty(nested_text, Spaces(4)) == "a {\n    b k=\"\"\"\n        x\n        y\n        \"\"\"\n}\n"
+expect
+	Canonical.print_pretty(nested_text, Spaces(4))
+		==
+		\\a {
+		\\    b k="""
+		\\        x
+		\\        y
+		\\        """
+		\\}
+		\\
 
 # The indentation the caller asks for is both the nesting and what a Multiline
 # closes at, so the two cannot drift apart.
-expect Canonical.print_pretty(nested_text, Spaces(2)) == "a {\n  b k=\"\"\"\n    x\n    y\n    \"\"\"\n}\n"
+expect
+	Canonical.print_pretty(nested_text, Spaces(2))
+		==
+		\\a {
+		\\  b k="""
+		\\    x
+		\\    y
+		\\    """
+		\\}
+		\\
 expect Canonical.print_pretty(nested_text, Tabs(1)) == "a {\n\tb k=\"\"\"\n\t\tx\n\t\ty\n\t\t\"\"\"\n}\n"
-expect Canonical.print_pretty(nested_text, Spaces(0)) == "a {\nb k=\"\"\"\nx\ny\n\"\"\"\n}\n"
+expect
+	Canonical.print_pretty(nested_text, Spaces(0))
+		==
+		\\a {
+		\\b k="""
+		\\x
+		\\y
+		\\"""
+		\\}
+		\\
 
 # A Node name with a newline stays quoted: only a Text Body picks the Multiline.
 expect Canonical.print_pretty([Document.node("a\nb", [], [])], Spaces(4)) == "\"a\\nb\"\n"
