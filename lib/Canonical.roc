@@ -144,29 +144,29 @@ expect Canonical.print([]) == "\n"
 
 # Props sort by key and the last spelling of a key wins.
 expect Canonical.print([
-		plain(
-			"node",
-			[],
-			[
-				{ key: "b", value: untyped(Integer(1)) },
-				{ key: "a", value: untyped(Integer(2)) },
-				{ key: "b", value: untyped(Integer(3)) },
-			],
-		),
-	])
+	plain(
+		"node",
+		[],
+		[
+			{ key: "b", value: untyped(Integer(1)) },
+			{ key: "a", value: untyped(Integer(2)) },
+			{ key: "b", value: untyped(Integer(3)) },
+		],
+	),
+])
 	==
 	"node a=2 b=3\n"
 
 # Four spaces per depth, and the closing brace sits at the parent's depth.
 expect Canonical.print([
-		Kdl.Node.{
-			ty: Untyped,
-			name: "a",
-			args: [],
-			props: [],
-			children: [Kdl.Node.{ ty: Untyped, name: "b", args: [], props: [], children: [plain("c", [], [])] }],
-		},
-	])
+	Kdl.Node.{
+		ty: Untyped,
+		name: "a",
+		args: [],
+		props: [],
+		children: [Kdl.Node.{ ty: Untyped, name: "b", args: [], props: [], children: [plain("c", [], [])] }],
+	},
+])
 	==
 	"a {\n    b {\n        c\n    }\n}\n"
 

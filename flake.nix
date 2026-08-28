@@ -79,13 +79,30 @@
       # fails rather than drifting.
       corpus =
         pkgs.runCommand "kdl-roc-corpus" {
-          nativeBuildInputs = [pkgs.nushell];
+          # roc formats what the generator writes, so the two agree on layout.
+          nativeBuildInputs = [pkgs.nushell pkgs.rocpkgs.nightly];
         } ''
           export HOME="$TMPDIR"
           nu ${src}/scripts/gen-corpus.nu ${kdl}/tests/test_cases fresh.roc
           cmp fresh.roc ${src}/test/Corpus.roc || {
             echo "test/Corpus.roc is stale — regenerate with:"
             echo "  scripts/gen-corpus.nu <kdl-checkout>/tests/test_cases test/Corpus.roc"
+            exit 1
+          }
+          touch $out
+        '';
+
+      # Every .roc file, the generated corpus included: the generator formats
+      # what it writes, so there is nothing here to carve out.
+      format =
+        pkgs.runCommand "kdl-roc-format" {
+          nativeBuildInputs = [pkgs.rocpkgs.nightly];
+        } ''
+          export HOME="$TMPDIR"
+          # The file name roc prints here is not the one that failed
+          # (nightly-2026-08-26): a bad Cursor.roc is reported as Corpus.roc.
+          roc fmt --check ${src}/lib ${src}/test || {
+            echo "roc names the wrong file above — run 'roc fmt lib test' and read the diff"
             exit 1
           }
           touch $out

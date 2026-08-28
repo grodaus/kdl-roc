@@ -81,4 +81,9 @@ def main [test_cases: path, out: path] {
     ("}" | hex)
     ("" | hex)
   ] | str join ("\n" | hex) | decode hex | save --force --raw $out
+
+  # The recording is Roc source like any other, so the formatter decides its
+  # layout rather than the indentation spelled above. Without this, a format
+  # check over the tree has to carve out the one file nobody may edit.
+  ^roc fmt $out
 }
