@@ -19,10 +19,24 @@ Compliance :: [].{
 				match case.expected {
 					Canonical(expected) => {
 						printed = Canonical.print(document)
-						if printed == expected {
-							Passed
-						} else {
+						if printed != expected {
 							Failed("printed ${printed} where the corpus records ${expected}")
+						} else {
+							# The Pretty form spells the same Document and the corpus
+							# records no expected text for it, so what judges it is
+							# reading back as a Document with that same Canonical form.
+							reasons = List.join_map(
+								[Spaces(0), Spaces(2), Spaces(4), Tabs(1)],
+								|indent| match Kdl.parse(Canonical.print_pretty(document, indent)) {
+									Ok(reread) if Canonical.print(reread) == expected => []
+									Ok(_) => ["the pretty form read back as another document"]
+									Err(Refused(refusal)) => ["the pretty form does not parse: ${Refusal.to_str(refusal)}"]
+								},
+							)
+							match reasons {
+								[] => Passed
+								[reason, ..] => Failed(reason)
+							}
 						}
 					}
 					Rejected => Failed("parsed a document the corpus refuses")

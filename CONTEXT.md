@@ -74,6 +74,19 @@ of those rules lives in the Canonical module, which reads a Document and never
 a source text.
 _Avoid_: pretty-print, format, normalise, serialise.
 
+**Pretty form**:
+The Canonical form with one rule swapped: a Text Body holding a newline is
+written as a Multiline, closing one level in from the Node that holds it,
+instead of escaped onto one line. One level is the caller's Indent — so many
+spaces or so many tabs, and nothing else is spellable, because an indentation
+that is not whitespace would print a Document that is no longer one. The
+Canonical form's own level stays four spaces, which is what the Corpus records.
+A Node name, a Prop key and an Annotation are spelled as the Canonical form
+spells them. The Corpus records no text for it, so
+what judges it is that reading one back gives a Document with the same Canonical
+form. It lives in the Canonical module, being that form and one exception to it.
+_Avoid_: pretty-print, format.
+
 **Spelling**:
 Which of the four ways a Node name, a Prop key, an Annotation's content, or a
 Text Body is written: bare, quoted, multi-line, raw. A spelling is not part of a
@@ -85,8 +98,9 @@ _Avoid_: string (the word names both this and the Text Body), quoting, syntax.
 The two Spellings written across more than one line — the `"""` quoted form and
 its raw `#"""` counterpart. Their last line is the indentation every other line
 is measured against and is no part of the value, which is the one rule they
-share and the whole of the Multiline module. The Canonical form never writes
-one, so unlike the rest of Spelling this rule is read in one direction only.
+share and the whole of the Multiline module. Only the Pretty form writes one,
+and it writes nothing that rule would take back: a line of only spaces is blank
+to a dedent, so it is spelled with an escape instead.
 _Avoid_: heredoc, block string, triple-quoted.
 
 **Escape**:
@@ -166,8 +180,8 @@ _Avoid_: test, example, sample.
 - An **Entry** is an **Arg** or a **Prop**; either way it carries one **Value**.
 - A **Value** is one **Annotation** and one **Body**.
 - Parsing a source text answers with one **Document** or one **Refusal**.
-- Printing a **Document** answers with its **Canonical form**, always — printing
-  cannot fail.
+- Printing a **Document** answers with its **Canonical form** or its **Pretty
+  form** — either way printing cannot fail.
 - Every **Case** judges one of those two: the **Canonical form** of a
   **Document**, or that a text earns a **Refusal**.
 

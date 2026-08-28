@@ -7,15 +7,41 @@ import Document
 import Spelling
 
 Canonical :: [].{
+	# One level of indentation, as a count of one character. A caller cannot
+	# spell anything but whitespace, so a printed Document cannot stop being one.
+	Indent : [Spaces(U64), Tabs(U64)]
+
 	# An empty Document still prints as a single newline, per the Corpus
 	# (`empty.kdl`, `just_space.kdl`, ...): "a newline after the last node"
 	# holds even when there is no last node.
 	print : Document.Document -> Str
-	print = |document| if List.is_empty(document) {
-		"\n"
-	} else {
-		Str.join_with(List.map(document, |n| print_node(n, 0)), "")
-	}
+	print = |document| write(document, Spaces(4), |s, _indent| Spelling.print(s))
+
+	# The Pretty form (CONTEXT.md, Language): every Canonical rule, with a Text
+	# Body holding a newline written as a Multiline rather than escaped onto one
+	# line, and the indentation the caller asks for. A Node name, a Prop key and
+	# an Annotation are spelled as they are in the Canonical form.
+	print_pretty : Document.Document, Canonical.Indent -> Str
+	print_pretty = |document, indent| write(
+		document,
+		indent,
+		|s, at| if List.contains(s.to_utf8(), '\n') {
+			Spelling.print_multiline(s, at)
+		} else {
+			Spelling.print(s)
+		},
+	)
+}
+
+# How a Text Body is spelled, given the indentation a Multiline would close at.
+# The one rule the two forms disagree on.
+SpellText : Str, Str -> Str
+
+write : Document.Document, Canonical.Indent, SpellText -> Str
+write = |document, indent, text| if List.is_empty(document) {
+	"\n"
+} else {
+	Str.join_with(List.map(document, |n| print_node(n, 0, indent, text)), "")
 }
 
 compare_bytes : List(U8), List(U8) -> [LT, EQ, GT]
@@ -82,9 +108,9 @@ print_decimal = |decimal| match decimal {
 	}
 }
 
-print_body : Document.Body -> Str
-print_body = |body| match body {
-	Text(s) => Spelling.print(s)
+print_body : Document.Body, Str, SpellText -> Str
+print_body = |body, indent, text| match body {
+	Text(s) => text(s, indent)
 	Integer(i) => i.to_str()
 	Decimal(d) => print_decimal(d)
 	Boolean(Bool.True) => "#true"
@@ -92,8 +118,8 @@ print_body = |body| match body {
 	Null => "#null"
 }
 
-print_value : Document.Value -> Str
-print_value = |v| "${print_annotation(v.ty)}${print_body(v.body)}"
+print_value : Document.Value, Str, SpellText -> Str
+print_value = |v, indent, text| "${print_annotation(v.ty)}${print_body(v.body, indent, text)}"
 
 dedupe_props : List(Document.Prop) -> List(Document.Prop)
 dedupe_props = |props| List.fold(props, [], |acc, p| List.append(List.keep_if(acc, |e| e.key != p.key), p))
@@ -101,26 +127,30 @@ dedupe_props = |props| List.fold(props, [], |acc, p| List.append(List.keep_if(ac
 sorted_props : List(Document.Prop) -> List(Document.Prop)
 sorted_props = |props| List.sort_with(dedupe_props(props), |a, b| compare_bytes(a.key.to_utf8(), b.key.to_utf8()))
 
-indent_of : U64 -> Str
-indent_of = |depth| if depth == 0 {
-	""
-} else {
-	"    ${indent_of(depth - 1)}"
+indent_of : Canonical.Indent, U64 -> Str
+indent_of = |indent, depth| {
+	repeated = match indent {
+		Spaces(n) => List.repeat(' ', n * depth)
+		Tabs(n) => List.repeat('\t', n * depth)
+	}
+	Str.from_utf8_lossy(repeated)
 }
 
-print_node : Document.Node, U64 -> Str
-print_node = |node, depth| {
-	indent = indent_of(depth)
+print_node : Document.Node, U64, Canonical.Indent, SpellText -> Str
+print_node = |node, depth, indent, text| {
+	at = indent_of(indent, depth)
+	# A Multiline inside this Node closes one level in, where a child would sit.
+	inner = indent_of(indent, depth + 1)
 	head_parts = List.concat(
-		List.concat([Spelling.print(node.name)], List.map(node.args, print_value)),
-		List.map(sorted_props(node.props), |p| "${Spelling.print(p.key)}=${print_value(p.value)}"),
+		List.concat([Spelling.print(node.name)], List.map(node.args, |v| print_value(v, inner, text))),
+		List.map(sorted_props(node.props), |p| "${Spelling.print(p.key)}=${print_value(p.value, inner, text)}"),
 	)
-	head = "${indent}${print_annotation(node.ty)}${Str.join_with(head_parts, " ")}"
+	head = "${at}${print_annotation(node.ty)}${Str.join_with(head_parts, " ")}"
 	if List.is_empty(node.children) {
 		"${head}\n"
 	} else {
-		body = Str.join_with(List.map(node.children, |c| print_node(c, depth + 1)), "")
-		"${head} {\n${body}${indent}}\n"
+		body = Str.join_with(List.map(node.children, |c| print_node(c, depth + 1, indent, text)), "")
+		"${head} {\n${body}${at}}\n"
 	}
 }
 
@@ -171,3 +201,33 @@ expect Canonical.print([Document.node("node", [Document.value(finite(Negative, "
 
 # The keywords are Decimals that spell as themselves.
 expect Canonical.print([Document.node("node", [Document.value(Decimal(Infinite(Negative))), Document.value(Decimal(NotANumber))], [])]) == "node #-inf #nan\n"
+
+# The Pretty form differs from the Canonical form only where a Text Body holds a
+# newline: everything else the Corpus judges is the same text.
+expect Canonical.print_pretty([], Spaces(4)) == "\n"
+expect Canonical.print([Document.node("node", [Document.value(Text("a\nb"))], [])]) == "node \"a\\nb\"\n"
+expect Canonical.print_pretty([Document.node("node", [Document.value(Text("a\nb"))], [])], Spaces(4)) == "node \"\"\"\n    a\n    b\n    \"\"\"\n"
+expect Canonical.print_pretty([Document.node("node", [Document.value(Text("ab"))], [])], Spaces(4)) == "node ab\n"
+
+# A Prop's Value gets it too, and a Node one level in closes at that level.
+nested_text : Document.Document
+nested_text = [
+	Document.Node.{
+		ty: Untyped,
+		name: "a",
+		args: [],
+		props: [],
+		children: [Document.node("b", [], [{ key: "k", value: Document.value(Text("x\ny")) }])],
+	},
+]
+
+expect Canonical.print_pretty(nested_text, Spaces(4)) == "a {\n    b k=\"\"\"\n        x\n        y\n        \"\"\"\n}\n"
+
+# The indentation the caller asks for is both the nesting and what a Multiline
+# closes at, so the two cannot drift apart.
+expect Canonical.print_pretty(nested_text, Spaces(2)) == "a {\n  b k=\"\"\"\n    x\n    y\n    \"\"\"\n}\n"
+expect Canonical.print_pretty(nested_text, Tabs(1)) == "a {\n\tb k=\"\"\"\n\t\tx\n\t\ty\n\t\t\"\"\"\n}\n"
+expect Canonical.print_pretty(nested_text, Spaces(0)) == "a {\nb k=\"\"\"\nx\ny\n\"\"\"\n}\n"
+
+# A Node name with a newline stays quoted: only a Text Body picks the Multiline.
+expect Canonical.print_pretty([Document.node("a\nb", [], [])], Spaces(4)) == "\"a\\nb\"\n"

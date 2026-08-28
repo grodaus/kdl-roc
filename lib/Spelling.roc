@@ -28,6 +28,15 @@ Spelling :: [].{
 	} else {
 		quote_string(s)
 	}
+
+	# The multi-line quoted Spelling: every line of `s` carries `indent`, and so
+	# does the closing `"""`, which is the indentation Multiline measures the
+	# rest against. A caller picks this form; `print` never does.
+	print_multiline : Str, Str -> Str
+	print_multiline = |s, indent| {
+		lines = List.map(s.split_on("\n"), |line| print_multiline_line(line, indent))
+		"\"\"\"\n${Str.join_with(lines, "\n")}\n${indent}\"\"\""
+	}
 }
 
 disallowed_keyword_identifiers : List(Str)
@@ -208,7 +217,10 @@ is_bare_printable = |s| {
 }
 
 quote_string : Str -> Str
-quote_string = |s| {
+quote_string = |s| "\"${escape_body(s)}\""
+
+escape_body : Str -> Str
+escape_body = |s| {
 	go : List(U8) -> Str
 	go = |bytes| match bytes {
 		[] => ""
@@ -222,7 +234,27 @@ quote_string = |s| {
 			}
 		}
 	}
-	"\"${go(s.to_utf8())}\""
+	go(s.to_utf8())
+}
+
+# A space is the one character `escape_body` leaves as itself that Multiline
+# would then take back: a line of nothing but spaces is blank, and a blank line
+# dedents to nothing whatever it spelled. Escaping the first one keeps the line
+# from being blank at all.
+is_only_spaces : Str -> Bool
+is_only_spaces = |line| {
+	bytes = line.to_utf8()
+	Bool.not(List.is_empty(bytes)) and Bool.not(List.any(bytes, |b| b != ' '))
+}
+
+print_multiline_line : Str, Str -> Str
+print_multiline_line = |line, indent| if line == "" {
+	""
+} else if is_only_spaces(line) {
+	rest = Str.from_utf8_lossy(List.drop_first(line.to_utf8(), 1))
+	"${indent}${Escape.print_scalar(' '.to_u32())}${rest}"
+} else {
+	"${indent}${escape_body(line)}"
 }
 
 read : Str -> Cursor.Scan(Str)
@@ -306,9 +338,35 @@ expect Spelling.print("") == "\"\""
 expect Spelling.print("a\nb\t\"\\") == "\"a\\nb\\t\\\"\\\\\""
 expect Spelling.print("\u(a0)") == "\"\\u{a0}\""
 
+# The multi-line form writes what `dedent` reads back: the closer's indentation
+# on every line, and nothing of it in the value.
+expect Spelling.print_multiline("a\nb", "    ") == "\"\"\"\n    a\n    b\n    \"\"\""
+expect Spelling.print_multiline("a\n\nb", "  ") == "\"\"\"\n  a\n\n  b\n  \"\"\""
+expect Spelling.print_multiline("a\n", "") == "\"\"\"\na\n\n\"\"\""
+
+# A line of only spaces is blank to `dedent`, so it is not written as one.
+expect Spelling.print_multiline("a\n  ", "") == "\"\"\"\na\n\\u{20} \n\"\"\""
+
+# A `"""` in the value does not close the string, and a trailing quote does not
+# run into the closer.
+expect Spelling.print_multiline("a\n\"\"\"", "") == "\"\"\"\na\n\\\"\\\"\\\"\n\"\"\""
+
 # The pair as a round trip, which is the one rule the module reads twice.
 round_trips : Str -> Bool
 round_trips = |s| read(Spelling.print(s)) == Ok({ value: s, cursor: [] })
+
+round_trips_multiline : Str -> Bool
+round_trips_multiline = |s| read(Spelling.print_multiline(s, "    ")) == Ok({ value: s, cursor: [] })
+
+expect round_trips_multiline("a\nb")
+expect round_trips_multiline("a\n\nb")
+expect round_trips_multiline("\na")
+expect round_trips_multiline("a\n")
+expect round_trips_multiline("\n")
+expect round_trips_multiline("  a\n b  ")
+expect round_trips_multiline("a\n  ")
+expect round_trips_multiline("a\n\"\"\"b\n\\c")
+expect round_trips_multiline("a\n\té\u(a0)")
 
 expect round_trips("foo")
 expect round_trips("é")
