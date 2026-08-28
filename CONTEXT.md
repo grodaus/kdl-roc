@@ -4,8 +4,9 @@ The KDL document language as a pure Roc package: bytes in, a Document out, and a
 Document back to bytes. Most terms here are the KDL spec's own words and are not
 kdl-roc's to change; where the code shortens one (`arg` for the spec's
 "argument"), the short form is the term and the spec's is noted. Canonical form,
-CharKind, Cursor, Spelling, Number and Refusal are terms below and also the
-modules that own them; a consumer imports Kdl to read and Canonical to write.
+CharKind, Cursor, Escape, Spelling, Number and Refusal are terms below and also
+the modules that own them; a consumer imports Kdl to read and Canonical to
+write.
 
 ## Language
 
@@ -74,6 +75,13 @@ Text Body is written: bare, quoted, multi-line, raw. A spelling is not part of a
 Document — reading one answers with a Str, and the Canonical form picks the
 spelling back.
 _Avoid_: string (the word names both this and the Text Body), quoting, syntax.
+
+**Escape**:
+A `\` and what it spells inside a quoted Spelling. What it means and the bytes
+that spelled it are both part of it, because the three passes over a quoted body
+keep different halves: one decodes, one carries the spelling forward, one drops
+the whitespace escape. A raw string has none — a `\` there is a `\`.
+_Avoid_: sequence, backslash, encoding.
 
 **Refusal**:
 One way a source text is not KDL, named by a tag of its own. A Refusal is an

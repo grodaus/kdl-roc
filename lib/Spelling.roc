@@ -2,9 +2,9 @@
 # to one module because they are one rule read twice: what `print` may leave
 # bare is exactly what `parse` accepts as a bare identifier.
 
-import unicode.Scalar
 import CharKind
 import Cursor
+import Escape
 import Refusal
 
 Spelling :: [].{
@@ -62,93 +62,26 @@ parse_bare_identifier = |bytes| {
 # resolved and its indentation stripped.
 decode_escapes : List(U8) -> Refusal.Or(Str)
 decode_escapes = |body| {
-	go : List(U8), List(U8) -> Refusal.Or(List(U8))
-	go = |acc, remaining| match remaining {
-		[] => Ok(acc)
-		['\\', 'n', .. as more] => go(List.append(acc, '\n'), more)
-		['\\', 'r', .. as more] => go(List.append(acc, '\r'), more)
-		['\\', 't', .. as more] => go(List.append(acc, '\t'), more)
-		['\\', '\\', .. as more] => go(List.append(acc, '\\'), more)
-		['\\', '"', .. as more] => go(List.append(acc, '"'), more)
-		['\\', 'b', .. as more] => go(List.append(acc, 0x08), more)
-		['\\', 'f', .. as more] => go(List.append(acc, 0x0c), more)
-		['\\', 's', .. as more] => go(List.append(acc, ' '), more)
-		['\\', 'u', '{', .. as more] => {
-			hex = take_hex_digits(more, 0)
-			match hex {
-				Ok(h) => {
-					rest_after = List.drop_first(more, List.len(h.digits) + 1)
-					# `take_hex_digits` caps at six digits, so the fold cannot
-					# leave U32; `Scalar.from_u32` is what rejects a surrogate
-					# or anything above U+10FFFF.
-					cp = List.fold(h.digits, 0.U32, |acc2, d| acc2 * 16 + CharKind.hex_value(d))
-					match Scalar.from_u32(cp) {
-						Ok(scalar) if !List.is_empty(h.digits) =>
-							go(List.concat(acc, Scalar.to_utf8(scalar)), rest_after)
-						_ => Err(Refused(UnicodeEscapeNotAScalar))
-					}
-				}
-				Err(e) => Err(e)
-			}
-		}
-		# Escaped whitespace: `\` followed by one or more literal
-		# whitespace/newline characters is discarded entirely. A multi-line
-		# string's body already had this resolved (and dedented) before reaching
-		# here; a single-line quoted string's has not, so it is handled in this
-		# same pass.
-		['\\', .. as more] => {
-			run = Cursor.take_while(more, |k| k == Ws or k == Nl)
-			if List.is_empty(run.taken) {
-				Err(Refused(UnknownEscape))
-			} else {
-				go(acc, run.cursor)
-			}
-		}
-		[b, .. as more] => go(List.append(acc, b), more)
-	}
-	decoded = go([], body)?
+	decoded = Escape.rewrite(body, Escape.decoded)?
 	Ok(Str.from_utf8_lossy(decoded))
 }
 
-# bytes is the content after `\u{`; collects up to 6 hex digits then requires `}`.
-take_hex_digits : List(U8), U64 -> Refusal.Or({ digits : List(U8) })
-take_hex_digits = |bytes, count|
-	if count > 6 {
-		Err(Refused(UnicodeEscapeTooLong))
-	} else {
-		match bytes {
-			[b, .. as more] if CharKind.is_hex_digit(b) => {
-				rest = take_hex_digits(more, count + 1)?
-				Ok({ digits: List.prepend(rest.digits, b) })
-			}
-			['}', ..] => Ok({ digits: [] })
-			_ => Err(Refused(UnterminatedUnicodeEscape))
-		}
-	}
-
 # Reads a single-line quoted string's raw body up to the closing `"`, rejecting
-# a literal unescaped newline, and returns the still-encoded body. Whitespace
-# escapes and other escapes are both just copied through untouched here;
-# decoding happens once, in `decode_escapes`, after any dedent.
+# a literal unescaped newline, and returns the still-encoded body. Every escape
+# is copied through as it was spelled; decoding happens once, in
+# `decode_escapes`, after any dedent.
 scan_quoted_body : List(U8) -> Cursor.Scan(List(U8))
 scan_quoted_body = |bytes| {
 	go : List(U8), List(U8) -> Cursor.Scan(List(U8))
 	go = |acc, remaining| match remaining {
 		['"', .. as more] => Ok({ value: acc, cursor: more })
 		[] => Err(Refused(UnterminatedString))
-		['\\', 'u', '{', .. as more] => {
-			hex = take_hex_digits(more, 0)?
-			go(List.concat(List.concat(acc, ['\\', 'u', '{']), List.take_first(more, List.len(hex.digits) + 1)), List.drop_first(more, List.len(hex.digits) + 1))
+		# An escape is read whole, so a literal newline inside a whitespace
+		# escape's run does not reach the illegal-character branch below.
+		['\\', ..] => {
+			found = Escape.scan(remaining)?
+			go(List.concat(acc, Escape.preserved(found.value)), found.cursor)
 		}
-		# Escaped whitespace spans a run of one or more literal whitespace/newline
-		# characters, not just the one right after the backslash — including
-		# further literal newlines, which would otherwise be illegal in a
-		# single-line string.
-		['\\', .. as more] if is_ws_or_nl_start(more) => {
-			run = Cursor.take_while(more, |k| k == Ws or k == Nl)
-			go(List.concat(List.concat(acc, ['\\']), run.taken), run.cursor)
-		}
-		['\\', b, .. as more] => go(List.concat(acc, ['\\', b]), more)
 		[_, ..] => {
 			step = Cursor.next(remaining)
 			if step.kind == Nl or step.kind == Bad {
@@ -171,52 +104,16 @@ parse_single_line_quoted = |bytes| {
 
 # Removes whitespace escapes (`\` followed by one or more literal
 # whitespace/newline characters) from a multi-line string's raw body, leaving
-# every other escape untouched for `decode_escapes` to resolve later, per the
-# spec's required order.
+# every other escape as it was spelled for `decode_escapes` to resolve later,
+# per the spec's required order.
 resolve_ws_escapes : List(U8) -> Refusal.Or(List(U8))
-resolve_ws_escapes = |bytes| {
-	go : List(U8), List(U8) -> Refusal.Or(List(U8))
-	go = |acc, remaining| match remaining {
-		[] => Ok(acc)
-		['\\', .. as more] => {
-			run = Cursor.take_while(more, |k| k == Ws or k == Nl)
-			if Bool.not(List.is_empty(run.taken)) {
-				go(acc, run.cursor)
-			} else {
-				match more {
-					# Copied through whole rather than byte by byte: a `\`
-					# between the braces must not read as a whitespace escape,
-					# which would let `\u{4\<newline>1}` decode as `A` instead
-					# of earning the refusal it does.
-					['u', '{', .. as after] => {
-						end = find_brace(after)?
-						go(List.concat(List.concat(acc, ['\\', 'u', '{']), List.take_first(after, end + 1)), List.drop_first(after, end + 1))
-					}
-					[b, .. as after] => go(List.concat(acc, ['\\', b]), after)
-					[] => Ok(List.append(acc, '\\'))
-				}
-			}
-		}
-		[b, .. as more] => go(List.append(acc, b), more)
-	}
-	go([], bytes)
-}
-
-is_ws_or_nl_start : List(U8) -> Bool
-is_ws_or_nl_start = |bytes| {
-	k = Cursor.kind(bytes)
-	k == Ws or k == Nl
-}
-
-# The `}` closing a `\u{...}`. Its absence is refused here rather than left to
-# `decode_escapes`: answering with the body's own length would have this pass
-# copy the whole remainder through as if it were the escape's content.
-find_brace : List(U8) -> Refusal.Or(U64)
-find_brace = |bytes| match bytes {
-	['}', ..] => Ok(0)
-	[_, .. as more] => Ok(1 + find_brace(more)?)
-	[] => Err(Refused(UnterminatedUnicodeEscape))
-}
+resolve_ws_escapes = |bytes| Escape.rewrite(
+	bytes,
+	|escape| match escape.meaning {
+		Discarded => []
+		Bytes(_) => escape.spelled
+	},
+)
 
 # Finds the first raw occurrence of a run of `quote_count` `"` bytes, not
 # counting one that's backslash-escaped (`\"""`, escaping the delimiter itself,
@@ -362,61 +259,22 @@ is_bare_printable = |s| {
 				and Bool.not(List.any(disallowed_keyword_identifiers, |kw| kw == s))
 }
 
-escape_byte_for_print : U8 -> Str
-escape_byte_for_print = |b| match b {
-	'\\' => "\\\\"
-	'"' => "\\\""
-	'\n' => "\\n"
-	'\r' => "\\r"
-	'\t' => "\\t"
-	0x08 => "\\b"
-	0x0c => "\\f"
-	_ => Str.from_utf8_lossy([b])
-}
-
 quote_string : Str -> Str
 quote_string = |s| {
 	go : List(U8) -> Str
 	go = |bytes| match bytes {
 		[] => ""
-		[b, .. as more] if b < 0x80 => "${escape_byte_for_print(b)}${go(more)}"
+		[b, .. as more] if b < 0x80 => "${Escape.print_byte(b)}${go(more)}"
 		[_, ..] => {
 			step = Cursor.next(bytes)
 			if step.kind == Ident {
 				"${Str.from_utf8_lossy(step.taken)}${go(step.cursor)}"
 			} else {
-				"\\u{${to_hex(CharKind.decode_utf8(step.taken))}}${go(step.cursor)}"
+				"${Escape.print_scalar(CharKind.decode_utf8(step.taken))}${go(step.cursor)}"
 			}
 		}
 	}
 	"\"${go(s.to_utf8())}\""
-}
-
-to_hex : U32 -> Str
-to_hex = |n| if n < 16 {
-	hex_digit_str(n)
-} else {
-	"${to_hex(n // 16)}${to_hex(n % 16)}"
-}
-
-hex_digit_str : U32 -> Str
-hex_digit_str = |n| match n {
-	0 => "0"
-	1 => "1"
-	2 => "2"
-	3 => "3"
-	4 => "4"
-	5 => "5"
-	6 => "6"
-	7 => "7"
-	8 => "8"
-	9 => "9"
-	10 => "a"
-	11 => "b"
-	12 => "c"
-	13 => "d"
-	14 => "e"
-	_ => "f"
 }
 
 # Splitting on newlines always yields a last line, and it is the closing
@@ -442,17 +300,18 @@ expect read("true") == Err(Refused(KeywordMustBeQuoted("true")))
 expect read("-inf") == Err(Refused(KeywordMustBeQuoted("-inf")))
 expect read("\"true\"") == Ok({ value: "true", cursor: [] })
 
-# A quoted string's escapes, including a whitespace escape spanning a run.
+# Escapes decode inside a quoted string, and a whitespace escape spans a run.
+# Which escapes exist is the Escape module's, and asserted there.
 expect read("\"a\\nb\"") == Ok({ value: "a\nb", cursor: [] })
-expect read("\"\\t\\r\\\\\\\"\\s\"") == Ok({ value: "\t\r\\\" ", cursor: [] })
 expect read("\"a\\   b\"") == Ok({ value: "ab", cursor: [] })
-expect read("\"\\u{41}\\u{1f600}\"") == Ok({ value: "A\u(1f600)", cursor: [] })
 
-expect read("\"\\q\"") == Err(Refused(UnknownEscape))
-expect read("\"\\u{d800}\"") == Err(Refused(UnicodeEscapeNotAScalar))
-expect read("\"\\u{110000}\"") == Err(Refused(UnicodeEscapeNotAScalar))
-expect read("\"\\u{1234567}\"") == Err(Refused(UnicodeEscapeTooLong))
+# An escaped `"` does not end the string, and a `\u{...}` swallowing the closing
+# one leaves the escape unterminated rather than the string.
+expect read("\"\\t\\r\\\\\\\"\\s\"") == Ok({ value: "\t\r\\\" ", cursor: [] })
 expect read("\"\\u{41\"") == Err(Refused(UnterminatedUnicodeEscape))
+
+# A refusal from one escape is the whole read's answer.
+expect read("\"\\u{d800}\"") == Err(Refused(UnicodeEscapeNotAScalar))
 expect read("\"abc") == Err(Refused(UnterminatedString))
 expect read("\"a\nb\"") == Err(Refused(IllegalCharacterInString))
 
