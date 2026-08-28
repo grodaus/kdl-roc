@@ -164,29 +164,22 @@ skip_line_space_star = |bytes| {
 	}
 }
 
-at_node_end : List(U8) -> Bool
-at_node_end = |bytes| match bytes {
-	[] => Bool.True
-	['/', '/', ..] => Bool.True
-	[';', ..] => Bool.True
-	['}', ..] => Bool.True
-	_ => Cursor.kind(bytes) == Nl
-}
+NodeEnd : [NotEnded, Ended(List(U8))]
 
-# Only ever called on bytes `at_node_end` has already accepted, and the five
-# cases here are that same five: there is no terminator left to refuse.
-consume_node_terminator : List(U8) -> Refusal.Or(List(U8))
-consume_node_terminator = |bytes| match bytes {
-	[] => Ok([])
-	['/', '/', ..] => Ok(parse_single_line_comment(bytes))
-	[';', .. as rest] => Ok(rest)
-	['}', ..] => Ok(bytes)
+# `}` ends a node without being consumed: it closes the block around it, and the
+# scanner reading that block is the one that moves past it.
+scan_node_end : List(U8) -> NodeEnd
+scan_node_end = |bytes| match bytes {
+	[] => Ended([])
+	['/', '/', ..] => Ended(parse_single_line_comment(bytes))
+	[';', .. as rest] => Ended(rest)
+	['}', ..] => Ended(bytes)
 	_ => {
 		step = Cursor.next(bytes)
 		if step.kind == Nl {
-			Ok(step.cursor)
+			Ended(step.cursor)
 		} else {
-			crash ("a node ended on a character that is not a node terminator")
+			NotEnded
 		}
 	}
 }
@@ -322,10 +315,9 @@ parse_entries = |bytes, args, props| {
 				}
 			}
 		}
-		_ =>
-			if at_node_end(after_space) {
-				Ok({ value: { args: args, props: props }, cursor: after_space })
-			} else {
+		_ => match scan_node_end(after_space) {
+			Ended(_) => Ok({ value: { args: args, props: props }, cursor: after_space })
+			NotEnded => {
 				found = parse_prop_or_arg(after_space)?
 				match found.value {
 					ArgEntry(v) => parse_entries(found.cursor, List.append(args, v), props)
@@ -333,15 +325,15 @@ parse_entries = |bytes, args, props| {
 				}
 			}
 		}
+	}
 }
 
 parse_children_phase : List(U8), List(Kdl.Node), Bool -> Cursor.Scan(List(Kdl.Node))
 parse_children_phase = |bytes, children, has_real| {
 	after_space = skip_node_space_star(bytes)?
-	if at_node_end(after_space) {
-		Ok({ value: children, cursor: after_space })
-	} else {
-		match after_space {
+	match scan_node_end(after_space) {
+		Ended(_) => Ok({ value: children, cursor: after_space })
+		NotEnded => match after_space {
 			['/', '-', .. as more] => {
 				after_dash = skip_line_space_star(more)?
 				match after_dash {
@@ -383,12 +375,14 @@ parse_nodes = |bytes| {
 			[] | ['}', ..] => Ok({ value: acc, cursor: after_space })
 			_ => {
 				found = parse_base_node(after_space)?
-				after_terminator = consume_node_terminator(found.cursor)?
 				next_acc = match found.value {
 					Kept(node) => List.append(acc, node)
 					Discarded => acc
 				}
-				go(after_terminator, next_acc)
+				match scan_node_end(found.cursor) {
+					Ended(after_terminator) => go(after_terminator, next_acc)
+					NotEnded => Err(Refused(ChildrenBlockOrNodeEndExpected))
+				}
 			}
 		}
 	}
