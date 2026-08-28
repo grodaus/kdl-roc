@@ -93,10 +93,10 @@ The spec's `\` followed by space and then a newline, joining two lines into one.
 _Avoid_: continuation, line break, escape.
 
 **Node space**, **Line space**:
-The spec's two whitespace positions. Node space separates a Node's parts and may
-hold an Escline but never a bare newline; Line space separates Nodes and may
-hold both. Which one applies is the only thing distinguishing the parser's
-whitespace skippers.
+The spec's two whitespace positions, owned by the Space module. Node space
+separates a Node's parts and may hold an Escline but never a bare newline; Line
+space separates Nodes and may hold both. One skipper reads either, so a caller
+names the position it stands in rather than picking a function per position.
 
 **Scalar**:
 A Unicode code point that is not a surrogate, owned by roc-lang/unicode and not

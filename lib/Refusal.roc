@@ -31,10 +31,12 @@ Refusal :: [].{
 		UnterminatedRawString,
 		NewlineInSingleLineRawString,
 
-		# Kdl
-		TrailingContent,
+		# Space
 		UnterminatedBlockComment,
 		EsclineNeedsLineEnd,
+
+		# Kdl
+		TrailingContent,
 		UnclosedAnnotation,
 		SlashdashNeedsChildrenBlock,
 		SecondChildrenBlock,

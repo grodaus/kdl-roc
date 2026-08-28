@@ -4,6 +4,7 @@
 import CharKind
 import Cursor
 import Refusal
+import Space
 import Spelling
 import Number
 
@@ -64,106 +65,6 @@ Kdl :: [].{
 	}
 }
 
-# ---------------------------------------------------------------
-# Whitespace, comments, and line continuations.
-# ---------------------------------------------------------------
-
-parse_multiline_comment : List(U8) -> Refusal.Or(List(U8))
-parse_multiline_comment = |bytes| {
-	# bytes starts with "/*"; comments nest, so track a depth.
-	go : List(U8), U64 -> Refusal.Or(List(U8))
-	go = |rest, depth| match rest {
-		[] => Err(Refused(UnterminatedBlockComment))
-		['*', '/', .. as more] => if depth == 1 {
-			Ok(more)
-		} else {
-			go(more, depth - 1)
-		}
-		['/', '*', .. as more] => go(more, depth + 1)
-		[_, .. as more] => go(more, depth)
-	}
-	go(List.drop_first(bytes, 2), 1)
-}
-
-# bytes starts with "//"; always succeeds, consuming through its own terminating
-# newline (or eof), since that is part of the comment itself.
-parse_single_line_comment : List(U8) -> List(U8)
-parse_single_line_comment = |bytes| {
-	go : List(U8) -> List(U8)
-	go = |rest| match rest {
-		[] => []
-		['\r', '\n', .. as more] => more
-		['\n', .. as more] | [0x0b, .. as more] | [0x0c, .. as more] | ['\r', .. as more] => more
-		[_, .. as more] => go(more)
-	}
-	go(List.drop_first(bytes, 2))
-}
-
-# ws := unicode-space | multi-line-comment
-skip_ws_star : List(U8) -> Refusal.Or(List(U8))
-skip_ws_star = |bytes| {
-	after_ws = Cursor.skip_while(bytes, |k| k == Ws)
-	match after_ws {
-		['/', '*', ..] => {
-			rest = parse_multiline_comment(after_ws)?
-			skip_ws_star(rest)
-		}
-		_ => Ok(after_ws)
-	}
-}
-
-# escline := '\' ws* (single-line-comment | newline | eof) ; bytes starts with '\'.
-try_escline : List(U8) -> Refusal.Or(List(U8))
-try_escline = |bytes| {
-	after_ws = skip_ws_star(List.drop_first(bytes, 1))?
-	match after_ws {
-		[] => Ok([])
-		['/', '/', ..] => Ok(parse_single_line_comment(after_ws))
-		_ => {
-			step = Cursor.next(after_ws)
-			match step.kind {
-				Nl => Ok(step.cursor)
-				_ => Err(Refused(EsclineNeedsLineEnd))
-			}
-		}
-	}
-}
-
-# node-space := ws* escline ws* | ws+  (unrolled: any interleaving of ws units and esclines)
-skip_node_space_star : List(U8) -> Refusal.Or(List(U8))
-skip_node_space_star = |bytes| {
-	after_ws = Cursor.skip_while(bytes, |k| k == Ws)
-	match after_ws {
-		['/', '*', ..] => {
-			rest = parse_multiline_comment(after_ws)?
-			skip_node_space_star(rest)
-		}
-		['\\', ..] => {
-			rest = try_escline(after_ws)?
-			skip_node_space_star(rest)
-		}
-		_ => Ok(after_ws)
-	}
-}
-
-# line-space := node-space | newline | single-line-comment
-skip_line_space_star : List(U8) -> Refusal.Or(List(U8))
-skip_line_space_star = |bytes| {
-	after_ws = Cursor.skip_while(bytes, |k| k == Ws or k == Nl)
-	match after_ws {
-		['/', '*', ..] => {
-			rest = parse_multiline_comment(after_ws)?
-			skip_line_space_star(rest)
-		}
-		['/', '/', ..] => skip_line_space_star(parse_single_line_comment(after_ws))
-		['\\', ..] => {
-			rest = try_escline(after_ws)?
-			skip_line_space_star(rest)
-		}
-		_ => Ok(after_ws)
-	}
-}
-
 NodeEnd : [NotEnded, Ended(List(U8))]
 
 # `}` ends a node without being consumed: it closes the block around it, and the
@@ -171,7 +72,7 @@ NodeEnd : [NotEnded, Ended(List(U8))]
 scan_node_end : List(U8) -> NodeEnd
 scan_node_end = |bytes| match bytes {
 	[] => Ended([])
-	['/', '/', ..] => Ended(parse_single_line_comment(bytes))
+	['/', '/', ..] => Ended(Space.skip_line_comment(bytes))
 	[';', .. as rest] => Ended(rest)
 	['}', ..] => Ended(bytes)
 	_ => {
@@ -210,9 +111,9 @@ keyword_body = |body, after| {
 parse_type_annotation : List(U8) -> Cursor.Scan(Kdl.Annotation)
 parse_type_annotation = |bytes| match bytes {
 	['(', .. as more] => {
-		after_ws = skip_ws_star(more)?
+		after_ws = Space.skip(more, NodeSpace)?
 		found = Spelling.parse(after_ws)?
-		after_ws2 = skip_ws_star(found.cursor)?
+		after_ws2 = Space.skip(found.cursor, NodeSpace)?
 		match after_ws2 {
 			[')', .. as rest] => Ok({ value: Typed(found.value), cursor: rest })
 			_ => Err(Refused(UnclosedAnnotation))
@@ -239,7 +140,7 @@ parse_body = |bytes| match bytes {
 parse_value : List(U8) -> Cursor.Scan(Kdl.Value)
 parse_value = |bytes| {
 	ann = parse_type_annotation(bytes)?
-	after_ws = skip_node_space_star(ann.cursor)?
+	after_ws = Space.skip(ann.cursor, NodeSpace)?
 	found = parse_body(after_ws)?
 	Ok({ value: { ty: ann.value, body: found.value }, cursor: found.cursor })
 }
@@ -262,10 +163,10 @@ parse_prop_or_arg = |bytes| {
 		Cursor.map(parse_value(bytes), |v| ArgEntry(v))
 	} else {
 		key = Spelling.parse(bytes)?
-		after_ws = skip_node_space_star(key.cursor)?
+		after_ws = Space.skip(key.cursor, NodeSpace)?
 		match after_ws {
 			['=', .. as more] => {
-				after_ws2 = skip_node_space_star(more)?
+				after_ws2 = Space.skip(more, NodeSpace)?
 				v = parse_value(after_ws2)?
 				Ok({ value: PropEntry({ key: key.value, value: v.value }), cursor: v.cursor })
 			}
@@ -279,11 +180,11 @@ NodeOutcome : [Kept(Kdl.Node), Discarded]
 parse_base_node : List(U8) -> Cursor.Scan(NodeOutcome)
 parse_base_node = |bytes| {
 	(slashdashed, start) = match bytes {
-		['/', '-', .. as more] => (Bool.True, skip_line_space_star(more)?)
+		['/', '-', .. as more] => (Bool.True, Space.skip(more, LineSpace)?)
 		_ => (Bool.False, bytes)
 	}
 	ann = parse_type_annotation(start)?
-	after_ws = skip_node_space_star(ann.cursor)?
+	after_ws = Space.skip(ann.cursor, NodeSpace)?
 	name = Spelling.parse(after_ws)?
 	entries = parse_entries(name.cursor, [], [])?
 	found_children = parse_children_phase(entries.cursor, [], Bool.False)?
@@ -302,11 +203,11 @@ parse_base_node = |bytes| {
 # args or props are allowed: `foo123{bar}foo` is refused for exactly this reason.
 parse_entries : List(U8), List(Kdl.Value), List(Kdl.Prop) -> Cursor.Scan({ args : List(Kdl.Value), props : List(Kdl.Prop) })
 parse_entries = |bytes, args, props| {
-	after_space = skip_node_space_star(bytes)?
+	after_space = Space.skip(bytes, NodeSpace)?
 	match after_space {
 		['{', ..] => Ok({ value: { args: args, props: props }, cursor: after_space })
 		['/', '-', .. as more] => {
-			after_dash = skip_line_space_star(more)?
+			after_dash = Space.skip(more, LineSpace)?
 			match after_dash {
 				['{', ..] => Ok({ value: { args: args, props: props }, cursor: after_space })
 				_ => {
@@ -330,12 +231,12 @@ parse_entries = |bytes, args, props| {
 
 parse_children_phase : List(U8), List(Kdl.Node), Bool -> Cursor.Scan(List(Kdl.Node))
 parse_children_phase = |bytes, children, has_real| {
-	after_space = skip_node_space_star(bytes)?
+	after_space = Space.skip(bytes, NodeSpace)?
 	match scan_node_end(after_space) {
 		Ended(_) => Ok({ value: children, cursor: after_space })
 		NotEnded => match after_space {
 			['/', '-', .. as more] => {
-				after_dash = skip_line_space_star(more)?
+				after_dash = Space.skip(more, LineSpace)?
 				match after_dash {
 					['{', ..] => {
 						found = parse_children(after_dash)?
@@ -370,7 +271,7 @@ parse_nodes : List(U8) -> Cursor.Scan(List(Kdl.Node))
 parse_nodes = |bytes| {
 	go : List(U8), List(Kdl.Node) -> Cursor.Scan(List(Kdl.Node))
 	go = |remaining, acc| {
-		after_space = skip_line_space_star(remaining)?
+		after_space = Space.skip(remaining, LineSpace)?
 		match after_space {
 			[] | ['}', ..] => Ok({ value: acc, cursor: after_space })
 			_ => {
@@ -398,7 +299,6 @@ parse_nodes = |bytes| {
 # annotation is it read as a number, which is where the spelling is refused.
 expect Kdl.parse("node k=.5\n") == Err(Refused(NumberNeedsIntegerDigit))
 
-expect Kdl.parse("/* x\nnode\n") == Err(Refused(UnterminatedBlockComment))
 expect Kdl.parse("node (a b)\n") == Err(Refused(UnclosedAnnotation))
 expect Kdl.parse("node {} /-foo\n") == Err(Refused(SlashdashNeedsChildrenBlock))
 
@@ -458,3 +358,8 @@ expect Kdl.parse("(a)node (c)1 k=(d)2\n")
 # from a Node with no block at all.
 expect Kdl.parse("node /-{ a } { b }\n") == Ok([Node.{ ty: Untyped, name: "node", args: [], props: [], children: [plain("b", [], [])] }])
 expect Kdl.parse("node {}\n") == Ok([plain("node", [], [])])
+
+# An Annotation holds Node space around its name (spec grammar,
+# `type := '(' node-space* string node-space* ')'`), so an Escline may join its
+# two lines.
+expect Kdl.parse("(\\\n  a\\\n)node\n") == Ok([Node.{ ty: Typed("a"), name: "node", args: [], props: [], children: [] }])
