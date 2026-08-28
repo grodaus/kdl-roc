@@ -152,74 +152,73 @@ parse_base_node = |bytes| {
 	ann = parse_type_annotation(start)?
 	after_ws = Space.skip(ann.cursor, NodeSpace)?
 	name = Spelling.parse(after_ws)?
-	entries = parse_entries(name.cursor, [], [])?
-	found_children = parse_children_phase(entries.cursor, [], Bool.False)?
-	node = Document.Node.{ ty: ann.value, name: name.value, args: entries.value.args, props: entries.value.props, children: found_children.value }
+	tail = parse_tail(name.cursor, { args: [], props: [], children: [] }, Entries)?
+	node = Document.Node.{ ty: ann.value, name: name.value, args: tail.value.args, props: tail.value.props, children: tail.value.children }
 	outcome = if slashdashed {
 		Discarded
 	} else {
 		Kept(node)
 	}
-	Ok({ value: outcome, cursor: found_children.cursor })
+	Ok({ value: outcome, cursor: tail.cursor })
 }
 
-# Entries (args and props, slashdash-commented or not) come first; a children
-# block — any number of slashdashed ones around at most one real one — comes
-# last. Once any children marker (real or slashdashed) has been seen, no further
-# args or props are allowed: `foo123{bar}foo` is refused for exactly this reason.
-parse_entries : List(U8), List(Document.Value), List(Document.Prop) -> Cursor.Scan({ args : List(Document.Value), props : List(Document.Prop) })
-parse_entries = |bytes, args, props| {
-	after_space = Space.skip(bytes, NodeSpace)?
-	match after_space {
-		['{', ..] => Ok({ value: { args: args, props: props }, cursor: after_space })
-		['/', '-', .. as more] => {
-			after_dash = Space.skip(more, LineSpace)?
-			match after_dash {
-				['{', ..] => Ok({ value: { args: args, props: props }, cursor: after_space })
-				_ => {
-					found = parse_entry(after_dash)?
-					parse_entries(found.cursor, args, props)
-				}
-			}
-		}
-		_ => match scan_node_end(after_space) {
-			Ended(_) => Ok({ value: { args: args, props: props }, cursor: after_space })
-			NotEnded => {
-				found = parse_entry(after_space)?
-				match found.value {
-					Arg(v) => parse_entries(found.cursor, List.append(args, v), props)
-					Prop(p) => parse_entries(found.cursor, args, List.append(props, p))
-				}
-			}
-		}
-	}
-}
+Tail : { args : List(Document.Value), props : List(Document.Prop), children : List(Document.Node) }
 
-parse_children_phase : List(U8), List(Document.Node), Bool -> Cursor.Scan(List(Document.Node))
-parse_children_phase = |bytes, children, has_real| {
+# Where in a Node's tail the scanner stands. The first children marker — a real
+# block or a Slashdashed one — ends the Entries for good, which is why
+# `foo123{bar}foo` is refused; only one real block may follow.
+Phase : [Entries, Children, ChildrenRead]
+
+# Everything a Node holds after its name: Entries (Slashdashed or not) until the
+# first children marker, then any number of Slashdashed blocks around at most one
+# real one.
+parse_tail : List(U8), Tail, Phase -> Cursor.Scan(Tail)
+parse_tail = |bytes, tail, phase| {
 	after_space = Space.skip(bytes, NodeSpace)?
 	match scan_node_end(after_space) {
-		Ended(_) => Ok({ value: children, cursor: after_space })
+		Ended(_) => Ok({ value: tail, cursor: after_space })
 		NotEnded => match after_space {
-			['/', '-', .. as more] => {
-				after_dash = Space.skip(more, LineSpace)?
-				match after_dash {
-					['{', ..] => {
-						found = parse_children(after_dash)?
-						parse_children_phase(found.cursor, children, has_real)
-					}
-					_ => Err(Refused(SlashdashNeedsChildrenBlock))
-				}
-			}
 			['{', ..] =>
-				if has_real {
+				if phase == ChildrenRead {
 					Err(Refused(SecondChildrenBlock))
 				} else {
 					found = parse_children(after_space)?
-					parse_children_phase(found.cursor, found.value, Bool.True)
+					parse_tail(found.cursor, { args: tail.args, props: tail.props, children: found.value }, ChildrenRead)
 				}
-			_ => Err(Refused(ChildrenBlockOrNodeEndExpected))
-		}
+			['/', '-', .. as more] => {
+				after_dash = Space.skip(more, LineSpace)?
+				match after_dash {
+					# Parsed and thrown away, so a real block may still follow it.
+					['{', ..] => {
+						found = parse_children(after_dash)?
+						kept = if phase == ChildrenRead {
+							ChildrenRead
+						} else {
+							Children
+						}
+						parse_tail(found.cursor, tail, kept)
+					}
+					_ =>
+						if phase == Entries {
+							found = parse_entry(after_dash)?
+							parse_tail(found.cursor, tail, Entries)
+						} else {
+							Err(Refused(SlashdashNeedsChildrenBlock))
+						}
+					}
+			}
+			_ =>
+				if phase == Entries {
+					found = parse_entry(after_space)?
+					next = match found.value {
+						Arg(v) => { args: List.append(tail.args, v), props: tail.props, children: tail.children }
+						Prop(p) => { args: tail.args, props: List.append(tail.props, p), children: tail.children }
+					}
+					parse_tail(found.cursor, next, Entries)
+				} else {
+					Err(Refused(ChildrenBlockOrNodeEndExpected))
+				}
+			}
 	}
 }
 
