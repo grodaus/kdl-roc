@@ -8,21 +8,19 @@ import Document
 import Refusal
 
 Number :: [].{
-	# A number here, so a Value must be read as one rather than as a string.
-	begins : List(U8) -> Bool
-	begins = |bytes| match bytes {
-		[b, ..] if CharKind.is_digit(b) => Bool.True
-		[s, d, ..] if (s == '+' or s == '-') and CharKind.is_digit(d) => Bool.True
-		_ => Bool.False
-	}
+	# Whether a text opens as a number, which is the one question that decides
+	# whether it may be read as a name instead. `MissingIntegerDigit` is `.1` and
+	# `+.5`: a fraction with no integer digit before the point, a spelling the
+	# spec disallows outright rather than reading as a name.
+	Opening : [No, Yes, MissingIntegerDigit]
 
-	# `.1` and `+.5`: a fraction with no integer digit before the point. The
-	# spec disallows the spelling outright rather than reading it as a name.
-	almost_begins : List(U8) -> Bool
-	almost_begins = |bytes| match bytes {
-		[s, '.', d, ..] if (s == '+' or s == '-') and CharKind.is_digit(d) => Bool.True
-		['.', d, ..] if CharKind.is_digit(d) => Bool.True
-		_ => Bool.False
+	begins : List(U8) -> Opening
+	begins = |bytes| match bytes {
+		[b, ..] if CharKind.is_digit(b) => Yes
+		[s, d, ..] if (s == '+' or s == '-') and CharKind.is_digit(d) => Yes
+		[s, '.', d, ..] if (s == '+' or s == '-') and CharKind.is_digit(d) => MissingIntegerDigit
+		['.', d, ..] if CharKind.is_digit(d) => MissingIntegerDigit
+		_ => No
 	}
 
 	parse : List(U8) -> Cursor.Scan([Integer(I128), Decimal(Document.Decimal), ..])
@@ -164,16 +162,18 @@ parse_exponent = |bytes| match bytes {
 finite : Document.Sign, Str, Document.Fraction, Document.Exponent -> Document.Decimal
 finite = |sign, integer, fraction, exponent| Finite({ sign: sign, integer: integer, fraction: fraction, exponent: exponent })
 
-# What sends a text here: a digit, or a sign and a digit. A leading point is
-# `almost_begins` instead — a spelling to refuse rather than a name to read.
-expect Number.begins("7".to_utf8())
-expect Number.begins("+7".to_utf8())
-expect Number.begins("-0x1".to_utf8())
-expect Bool.not(Number.begins("+a".to_utf8()))
-expect Bool.not(Number.begins(".5".to_utf8()))
-expect Number.almost_begins(".5".to_utf8())
-expect Number.almost_begins("-.5".to_utf8())
-expect Bool.not(Number.almost_begins("-1.5".to_utf8()))
+# What sends a text to `parse`: a digit, or a sign and a digit. A leading point
+# is a spelling to refuse rather than a name to read, and everything else is a
+# name.
+expect Number.begins("7".to_utf8()) == Yes
+expect Number.begins("+7".to_utf8()) == Yes
+expect Number.begins("-0x1".to_utf8()) == Yes
+expect Number.begins("-1.5".to_utf8()) == Yes
+expect Number.begins(".5".to_utf8()) == MissingIntegerDigit
+expect Number.begins("-.5".to_utf8()) == MissingIntegerDigit
+expect Number.begins("+a".to_utf8()) == No
+expect Number.begins(".".to_utf8()) == No
+expect Number.begins([]) == No
 
 # Each radix, with the sign belonging to the number rather than to the digits.
 expect Number.parse("0xff".to_utf8()) == Ok({ value: Integer(255), cursor: [] })

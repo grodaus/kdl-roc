@@ -6,6 +6,7 @@ import CharKind
 import Cursor
 import Escape
 import Multiline
+import Number
 import Refusal
 
 Spelling :: [].{
@@ -32,15 +33,11 @@ Spelling :: [].{
 disallowed_keyword_identifiers : List(Str)
 disallowed_keyword_identifiers = ["true", "false", "null", "inf", "-inf", "nan"]
 
-# non-initial-characters, applied to the first scalar of a bare identifier.
+# non-initial-characters, applied to the first scalar of a bare identifier. What
+# opens as a number is never a name, in either direction: Number owns that
+# grammar and this is the only thing Spelling asks it.
 bare_identifier_start_ok : List(U8) -> Bool
-bare_identifier_start_ok = |bytes| match bytes {
-	[b, ..] if CharKind.is_digit(b) => Bool.False
-	[s, d, ..] if (s == '+' or s == '-') and CharKind.is_digit(d) => Bool.False
-	[s, '.', d, ..] if (s == '+' or s == '-') and CharKind.is_digit(d) => Bool.False
-	['.', d, ..] if CharKind.is_digit(d) => Bool.False
-	_ => Cursor.kind(bytes) == Ident
-}
+bare_identifier_start_ok = |bytes| Number.begins(bytes) == No and Cursor.kind(bytes) == Ident
 
 parse_bare_identifier : List(U8) -> Cursor.Scan(Str)
 parse_bare_identifier = |bytes| {

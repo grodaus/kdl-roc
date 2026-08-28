@@ -89,17 +89,14 @@ parse_type_annotation = |bytes| match bytes {
 parse_body : List(U8) -> Cursor.Scan(Document.Body)
 parse_body = |bytes| match bytes {
 	['#', ..] => parse_hash_value(bytes)
-	# A quoted string needs no case of its own: `begins` and `almost_begins`
-	# both answer False on `"`, so it reaches the same Spelling below.
-	_ =>
-		if Number.begins(bytes) {
-			Number.parse(bytes)
-		} else if Number.almost_begins(bytes) {
-			Err(Refused(NumberNeedsIntegerDigit))
-		} else {
-			Cursor.map(Spelling.parse(bytes), |s| Text(s))
-		}
+	# A quoted string needs no case of its own: `begins` answers `No` on `"`, so
+	# it reaches the same Spelling below.
+	_ => match Number.begins(bytes) {
+		Yes => Number.parse(bytes)
+		MissingIntegerDigit => Err(Refused(NumberNeedsIntegerDigit))
+		No => Cursor.map(Spelling.parse(bytes), |s| Text(s))
 	}
+}
 
 parse_value : List(U8) -> Cursor.Scan(Document.Value)
 parse_value = |bytes| {
@@ -124,7 +121,9 @@ parse_entry = |bytes| {
 	# string, or a number can only be an arg.
 	must_be_arg = match bytes {
 		['(', ..] | ['#', ..] => Bool.True
-		_ => Number.begins(bytes)
+		# `MissingIntegerDigit` is not one: `.5` is read as a name here and
+		# refused as one, and only after `=` is it read as a number.
+		_ => Number.begins(bytes) == Yes
 	}
 	if must_be_arg {
 		Cursor.map(parse_value(bytes), |v| Arg(v))
