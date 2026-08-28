@@ -4,24 +4,10 @@
 
 import CharKind
 import Cursor
+import Document
 import Refusal
 
 Number :: [].{
-	Sign : [Positive, Negative]
-
-	Fraction : [NoFraction, Fraction(Str)]
-
-	Exponent : [NoExponent, Exponent({ sign : Sign, digits : Str })]
-
-	# The parts a finite Decimal is held as, named so that every signature
-	# mentioning one spells it the same way.
-	Parts : { sign : Sign, integer : Str, fraction : Fraction, exponent : Exponent }
-
-	# A Decimal's parts, unspelled — how they read back is the Canonical form's
-	# to decide. `#inf`, `#-inf` and `#nan` are keywords rather than numbers, so
-	# `parse` never answers with them, but they land in the same Body slot.
-	Decimal : [Finite(Parts), Infinite(Sign), NotANumber]
-
 	# A number here, so a Value must be read as one rather than as a string.
 	begins : List(U8) -> Bool
 	begins = |bytes| match bytes {
@@ -39,7 +25,7 @@ Number :: [].{
 		_ => Bool.False
 	}
 
-	parse : List(U8) -> Cursor.Scan([Integer(I128), Decimal(Decimal), ..])
+	parse : List(U8) -> Cursor.Scan([Integer(I128), Decimal(Document.Decimal), ..])
 	parse = |bytes| {
 		(sign, unsigned) = match bytes {
 			['+', .. as more] => (Positive, more)
@@ -63,7 +49,7 @@ valid_radix_digit = |b, radix| match radix {
 	_ => Bool.False
 }
 
-signed : I128, Number.Sign -> I128
+signed : I128, Document.Sign -> I128
 signed = |magnitude, sign| match sign {
 	Positive => magnitude
 	Negative => -magnitude
@@ -78,7 +64,7 @@ take_radix_digits = |bytes, radix, acc| match bytes {
 	_ => { value: acc, cursor: bytes }
 }
 
-parse_radix : List(U8), I128, Number.Sign -> Cursor.Scan([Integer(I128), Decimal(Number.Decimal), ..])
+parse_radix : List(U8), I128, Document.Sign -> Cursor.Scan([Integer(I128), Decimal(Document.Decimal), ..])
 parse_radix = |bytes, radix, sign| match bytes {
 	[b, ..] if valid_radix_digit(b, radix) => {
 		found = take_radix_digits(bytes, radix, 0)
@@ -101,7 +87,7 @@ take_decimal_digits = |bytes| {
 	go([], bytes)
 }
 
-parse_decimal : List(U8), Number.Sign -> Cursor.Scan([Integer(I128), Decimal(Number.Decimal), ..])
+parse_decimal : List(U8), Document.Sign -> Cursor.Scan([Integer(I128), Decimal(Document.Decimal), ..])
 parse_decimal = |bytes, sign| {
 	int_part = take_decimal_digits(bytes)
 	# `begins` is what sends a text here, and it answers Bool.True only for a
@@ -157,7 +143,7 @@ parse_decimal = |bytes, sign| {
 	}
 }
 
-parse_exponent : List(U8) -> Cursor.Scan(Number.Exponent)
+parse_exponent : List(U8) -> Cursor.Scan(Document.Exponent)
 parse_exponent = |bytes| match bytes {
 	[e, .. as more] if e == 'e' or e == 'E' => {
 		(sign, after_sign) = match more {
@@ -175,7 +161,7 @@ parse_exponent = |bytes| match bytes {
 	_ => Ok({ value: NoExponent, cursor: bytes })
 }
 
-finite : Number.Sign, Str, Number.Fraction, Number.Exponent -> Number.Decimal
+finite : Document.Sign, Str, Document.Fraction, Document.Exponent -> Document.Decimal
 finite = |sign, integer, fraction, exponent| Finite({ sign: sign, integer: integer, fraction: fraction, exponent: exponent })
 
 # What sends a text here: a digit, or a sign and a digit. A leading point is

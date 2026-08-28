@@ -1,10 +1,7 @@
 # A Document (CONTEXT.md, Language) and everything it is made of. Its own module
 # because reading one and writing one are separate modules that both need it:
-# Canonical would otherwise compile in the parser to name a Node. Nothing here
-# reads a source text or spells one, so a change to either direction cannot
-# reach it.
-
-import Number
+# Canonical would otherwise compile in the parser to name a Node. It imports
+# nothing, so neither reading a source text nor spelling one can reach it.
 
 Document :: [].{
 	Document : List(Node)
@@ -29,16 +26,21 @@ Document :: [].{
 
 	Value : { ty : Annotation, body : Body }
 
-	Sign : Number.Sign
+	Sign : [Positive, Negative]
 
-	Fraction : Number.Fraction
+	Fraction : [NoFraction, Fraction(Str)]
 
-	Exponent : Number.Exponent
+	Exponent : [NoExponent, Exponent({ sign : Sign, digits : Str })]
+
+	# The parts a finite Decimal is held as, named so that every signature
+	# mentioning one spells it the same way.
+	Parts : { sign : Sign, integer : Str, fraction : Fraction, exponent : Exponent }
 
 	# A decimal literal is kept as its digits rather than an F64: the corpus
 	# requires `1.23E+1000` to round-trip, and no float type holds that
-	# magnitude.
-	Decimal : Number.Decimal
+	# magnitude. `#inf`, `#-inf` and `#nan` are keywords rather than numbers, so
+	# nothing parses into their parts, but they fill the same Body.
+	Decimal : [Finite(Parts), Infinite(Sign), NotANumber]
 
 	Body : [
 		Text(Str),
