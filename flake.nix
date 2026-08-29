@@ -56,6 +56,36 @@
       tar --zstd -xf ${unicode.archive} -C "$XDG_CACHE_HOME/roc/packages/${unicode.name}"
     '';
   in {
+    packages.${system} = {
+      # The API docs, as the tree GitHub Pages serves.
+      docs = pkgs.runCommand "kdl-roc-docs" {
+        nativeBuildInputs = [pkgs.rocpkgs.nightly pkgs.zstd];
+      } ''
+        export HOME="$TMPDIR/home"
+        mkdir -p "$HOME"
+        ${seedPackageCache}
+        # roc titles the site after the directory holding main.roc, so the
+        # sources are copied under the name the page should read.
+        cp -r ${src}/lib kdl-roc
+        roc docs --output=$out kdl-roc/main.roc
+      '';
+
+      # The archive a consumer names in their package header. Its file name is
+      # the content hash roc resolves the URL by, so the release asset must keep
+      # the name this produces.
+      bundle = pkgs.runCommand "kdl-roc-bundle" {
+        nativeBuildInputs = [pkgs.rocpkgs.nightly pkgs.zstd];
+      } ''
+        export HOME="$TMPDIR/home"
+        mkdir -p "$HOME" $out
+        ${seedPackageCache}
+        # roc renames the archive into place, so writing it straight to $out
+        # fails as CrossDevice whenever the build directory is a separate mount.
+        roc bundle --output-dir . ${src}/lib/main.roc
+        mv *.tar.zst $out/
+      '';
+    };
+
     # A pure package produces no binary, so there is nothing here to build; the
     # checks are what CI and `nix flake check` have to say about it.
     checks.${system} = {
