@@ -7,20 +7,24 @@ import Document
 import Spelling
 
 Canonical :: [].{
-	# One level of indentation, as a count of one character. A caller cannot
-	# spell anything but whitespace, so a printed Document cannot stop being one.
+
+	## One level of indentation, as a count of one character. A caller cannot
+	## spell anything but whitespace, so a printed Document cannot stop being one.
 	Indent : [Spaces(U64), Tabs(U64)]
 
-	# An empty Document still prints as a single newline, per the Corpus
-	# (`empty.kdl`, `just_space.kdl`, ...): "a newline after the last node"
-	# holds even when there is no last node.
+	## Print a Document in the one spelling the KDL test suite records: props
+	## sorted and deduped, four spaces per depth, `#true`/`#false`/`#null`, an
+	## exponent's sign always written, and a trailing newline. Cannot fail.
+	##
+	## An empty Document prints as a single newline: "a newline after the last
+	## node" holds even when there is no last node.
 	print : Document.Document -> Str
 	print = |document| write(document, Spaces(4), |s, _indent| Spelling.print(s))
 
-	# The Pretty form (CONTEXT.md, Language): every Canonical rule, with a Text
-	# Body holding a newline written as a Multiline rather than escaped onto one
-	# line, and the indentation the caller asks for. A Node name, a Prop key and
-	# an Annotation are spelled as they are in the Canonical form.
+	## Every rule `print` follows, with two changes: a Text Body holding a
+	## newline is written as a multi-line string rather than escaped onto one
+	## line, and one level of depth is the Indent the caller asks for. A Node
+	## name, a Prop key and an Annotation are spelled as `print` spells them.
 	print_pretty : Document.Document, Canonical.Indent -> Str
 	print_pretty = |document, indent| write(
 		document,

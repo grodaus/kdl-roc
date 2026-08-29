@@ -10,6 +10,9 @@ import Spelling
 import Number
 
 Kdl :: [].{
+
+	## Read a source text as a Document, or refuse it. A leading byte order mark
+	## is dropped; anything after the last node is `TrailingContent`.
 	parse : Str -> Try(Document.Document, [Refused(Refusal.Refusal), ..])
 	parse = |source| {
 		bytes = source.to_utf8()

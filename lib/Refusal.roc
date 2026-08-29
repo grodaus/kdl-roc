@@ -3,6 +3,9 @@
 # what went wrong; `to_str` is for display and nothing branches on it.
 
 Refusal :: [].{
+
+	## Every way a source text is not KDL, named. Match the tag; `to_str` is for
+	## display and nothing branches on it.
 	Refusal : [
 		# CharKind
 		UnexpectedCharacterAfterToken,
@@ -46,11 +49,12 @@ Refusal :: [].{
 		UnclosedChildrenBlock,
 	]
 
-	# An `a`, unless the source text is not KDL. This is the only spelling of the
-	# Refusal channel in the package: closed, so a scanner that could refuse some
-	# other way has to widen this line rather than its own signature.
+	## An `a`, unless the source text is not KDL. This is the only spelling of the
+	## Refusal channel in the package: closed, so a scanner that could refuse some
+	## other way has to widen this line rather than its own signature.
 	Or(a) : Try(a, [Refused(Refusal.Refusal)])
 
+	## The sentence a Refusal reads as, for showing a person.
 	to_str : Refusal.Refusal -> Str
 	to_str = |refusal| match refusal {
 		UnexpectedCharacterAfterToken => "unexpected character after a token"
