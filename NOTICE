@@ -1,0 +1,9 @@
+kdl-roc
+Copyright 2026 Michael Fellinger
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+test/Corpus.roc is not covered by that grant. It is generated from kdl-org/kdl's
+tests/test_cases, which that project licenses under CC-BY-SA-4.0, and it carries
+the same terms. Nothing under lib/ derives from it, so the released package —
+`roc bundle lib/main.roc`, which archives lib/ alone — is Apache-2.0 throughout.
