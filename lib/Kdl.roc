@@ -289,16 +289,63 @@ parse_nodes = |bytes| {
 # or a Number's are expected in the module that answers with them.
 # ---------------------------------------------------------------
 
-# `.5` alone is read as a name and refused as one; only after `=` or an
-# annotation is it read as a number, which is where the spelling is refused.
-expect Kdl.parse("node k=.5\n") == Err(Refused(NumberNeedsIntegerDigit))
-
 expect Kdl.parse("node (a b)\n") == Err(Refused(UnclosedAnnotation))
 expect Kdl.parse("node {} /-foo\n") == Err(Refused(SlashdashNeedsChildrenBlock))
 
 # A `}` with no block open ends the node list, leaving text `parse` has no node
 # to read it as.
 expect Kdl.parse("node\n}\n") == Err(Refused(TrailingContent))
+
+# ---------------------------------------------------------------
+# An Entry and a Value on their own, started mid-document as every scanner may
+# be: what was read, and where the cursor was left for the Tail that continues
+# from it.
+# ---------------------------------------------------------------
+
+scan_value : Str -> Cursor.Scan(Document.Value)
+scan_value = |source| parse_value(source.to_utf8())
+
+scan_entry : Str -> Cursor.Scan(Entry)
+scan_entry = |source| parse_entry(source.to_utf8())
+
+expect scan_value("1 x") == Ok({ value: Document.value(Integer(1)), cursor: [' ', 'x'] })
+expect scan_value("(a)1;") == Ok({ value: { ty: Typed("a"), body: Integer(1) }, cursor: [';'] })
+
+# Node space stands between an Annotation and its Body, and inside the
+# Annotation around its name, so an Escline may join lines in either place. A
+# bare newline is not Node space, and leaves no Body for the Annotation.
+expect scan_value("(a) 1") == Ok({ value: { ty: Typed("a"), body: Integer(1) }, cursor: [] })
+expect scan_value("(\\\n a\\\n)\\\n1") == Ok({ value: { ty: Typed("a"), body: Integer(1) }, cursor: [] })
+expect scan_value("(a)\n1") == Err(Refused(IdentifierExpected))
+
+# An Annotation with no name is not an absent one.
+expect scan_value("()1") == Err(Refused(IdentifierExpected))
+
+# The six keywords are Bodies of their own, and a raw string opens with the same
+# `#` they do.
+expect scan_value("#true") == Ok({ value: Document.value(Boolean(Bool.True)), cursor: [] })
+expect scan_value("#-inf") == Ok({ value: Document.value(Decimal(Infinite(Negative))), cursor: [] })
+expect scan_value("##\"a\"##") == Ok({ value: Document.value(Text("a")), cursor: [] })
+expect scan_value("#truex") == Err(Refused(UnexpectedCharacterAfterToken))
+
+# `=` makes a Prop of the name before it, and Node space may sit on either side
+# of it. Without one the name is an Arg, and the cursor is left where the name
+# ended either way.
+expect scan_entry("foo bar") == Ok({ value: Arg(Document.value(Text("foo"))), cursor: [' ', 'b', 'a', 'r'] })
+expect scan_entry("k=1 x") == Ok({ value: Prop({ key: "k", value: Document.value(Integer(1)) }), cursor: [' ', 'x'] })
+expect scan_entry("k = 1") == Ok({ value: Prop({ key: "k", value: Document.value(Integer(1)) }), cursor: [] })
+expect scan_entry("\"a b\"=#null") == Ok({ value: Prop({ key: "a b", value: Document.value(Null) }), cursor: [] })
+
+# `1=2` is the Arg `1` with the `=` left standing, for the Tail to refuse as the
+# next Entry.
+expect scan_entry("(a)1") == Ok({ value: Arg({ ty: Typed("a"), body: Integer(1) }), cursor: [] })
+expect scan_entry("#true") == Ok({ value: Arg(Document.value(Boolean(Bool.True))), cursor: [] })
+expect scan_entry("1=2") == Ok({ value: Arg(Document.value(Integer(1))), cursor: ['=', '2'] })
+
+# `.5` is not a number `begins` claims, so it is read as a name here and refused
+# as one; after `=` it is a Body, and refused as a number instead.
+expect scan_entry(".5") == Err(Refused(IdentifierExpected))
+expect scan_entry("k=.5") == Err(Refused(NumberNeedsIntegerDigit))
 
 # ---------------------------------------------------------------
 # What a Tail takes, as its transitions rather than as documents: what a Phase
