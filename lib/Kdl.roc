@@ -155,7 +155,7 @@ parse_base_node = |bytes| {
 	ann = parse_type_annotation(start)?
 	after_ws = Space.skip(ann.cursor, NodeSpace)?
 	name = Spelling.parse(after_ws)?
-	tail = parse_tail(name.cursor, { args: [], props: [], children: [] }, Entries)?
+	tail = parse_tail(name.cursor, empty_tail)?
 	node = Document.Node.{ ty: ann.value, name: name.value, args: tail.value.args, props: tail.value.props, children: tail.value.children }
 	outcome = if slashdashed {
 		Discarded
@@ -165,63 +165,89 @@ parse_base_node = |bytes| {
 	Ok({ value: outcome, cursor: tail.cursor })
 }
 
-Tail : { args : List(Document.Value), props : List(Document.Prop), children : List(Document.Node) }
+# Everything a Node holds after its name, and how much of it may still come.
+Tail : { args : List(Document.Value), props : List(Document.Prop), children : List(Document.Node), phase : Phase }
 
-# Where in a Node's tail the scanner stands. The first children marker — a real
-# block or a Slashdashed one — ends the Entries for good, which is why
-# `foo123{bar}foo` is refused; only one real block may follow.
+# How far through its tail a Node is. The first children marker — a real block or
+# a Slashdashed one — ends the Entries for good, which is why `foo123{bar}foo` is
+# refused, and only one real block may follow.
 Phase : [Entries, Children, ChildrenRead]
+
+empty_tail : Tail
+empty_tail = { args: [], props: [], children: [], phase: Entries }
+
+# Whether the Entry that follows is the Node's or the Slashdash's. The two are
+# read the same way and refused in the same places, and differ only in whether
+# the Tail keeps what was read and what the refusal is called.
+Keep : [Kept, Discarded]
+
+entry_read : Tail, List(U8), Keep -> Cursor.Scan(Tail)
+entry_read = |tail, bytes, keep| match tail.phase {
+	Children | ChildrenRead => match keep {
+		Kept => Err(Refused(ChildrenBlockOrNodeEndExpected))
+		Discarded => Err(Refused(SlashdashNeedsChildrenBlock))
+	}
+	Entries => {
+		found = parse_entry(bytes)?
+		next = match keep {
+			Discarded => tail
+			Kept => match found.value {
+				Arg(v) => { ..tail, args: List.append(tail.args, v) }
+				Prop(p) => { ..tail, props: List.append(tail.props, p) }
+			}
+		}
+		Ok({ value: next, cursor: found.cursor })
+	}
+}
+
+# bytes starts with '{'. A second block is refused before it is read, so
+# `node {} {` is a SecondChildrenBlock rather than an unclosed one.
+children_read : Tail, List(U8) -> Cursor.Scan(Tail)
+children_read = |tail, bytes| match tail.phase {
+	ChildrenRead => Err(Refused(SecondChildrenBlock))
+	Entries | Children => {
+		found = parse_children(bytes)?
+		Ok({ value: { ..tail, children: found.value, phase: ChildrenRead }, cursor: found.cursor })
+	}
+}
+
+# bytes starts with '{'. Read and thrown away, so a real block may still follow
+# it, but the Entries are over either way.
+slashdash_children_read : Tail, List(U8) -> Cursor.Scan(Tail)
+slashdash_children_read = |tail, bytes| {
+	found = parse_children(bytes)?
+	next = match tail.phase {
+		Entries => Children
+		Children => Children
+		ChildrenRead => ChildrenRead
+	}
+	Ok({ value: { ..tail, phase: next }, cursor: found.cursor })
+}
 
 # Everything a Node holds after its name: Entries (Slashdashed or not) until the
 # first children marker, then any number of Slashdashed blocks around at most one
-# real one.
-parse_tail : List(U8), Tail, Phase -> Cursor.Scan(Tail)
-parse_tail = |bytes, tail, phase| {
+# real one. Each item names itself at the cursor, and the Tail says whether it may
+# come here.
+parse_tail : List(U8), Tail -> Cursor.Scan(Tail)
+parse_tail = |bytes, tail| {
 	after_space = Space.skip(bytes, NodeSpace)?
 	match scan_node_end(after_space) {
 		Ended(_) => Ok({ value: tail, cursor: after_space })
-		NotEnded => match after_space {
-			['{', ..] =>
-				if phase == ChildrenRead {
-					Err(Refused(SecondChildrenBlock))
-				} else {
-					found = parse_children(after_space)?
-					parse_tail(found.cursor, { ..tail, children: found.value }, ChildrenRead)
+		NotEnded => {
+			read = match after_space {
+				['{', ..] => children_read(tail, after_space)
+				['/', '-', .. as more] => {
+					after_dash = Space.skip(more, LineSpace)?
+					match after_dash {
+						['{', ..] => slashdash_children_read(tail, after_dash)
+						_ => entry_read(tail, after_dash, Discarded)
+					}
 				}
-			['/', '-', .. as more] => {
-				after_dash = Space.skip(more, LineSpace)?
-				match after_dash {
-					# Parsed and thrown away, so a real block may still follow it.
-					['{', ..] => {
-						found = parse_children(after_dash)?
-						kept = if phase == ChildrenRead {
-							ChildrenRead
-						} else {
-							Children
-						}
-						parse_tail(found.cursor, tail, kept)
-					}
-					_ =>
-						if phase == Entries {
-							found = parse_entry(after_dash)?
-							parse_tail(found.cursor, tail, Entries)
-						} else {
-							Err(Refused(SlashdashNeedsChildrenBlock))
-						}
-					}
+				_ => entry_read(tail, after_space, Kept)
 			}
-			_ =>
-				if phase == Entries {
-					found = parse_entry(after_space)?
-					next = match found.value {
-						Arg(v) => { ..tail, args: List.append(tail.args, v) }
-						Prop(p) => { ..tail, props: List.append(tail.props, p) }
-					}
-					parse_tail(found.cursor, next, Entries)
-				} else {
-					Err(Refused(ChildrenBlockOrNodeEndExpected))
-				}
-			}
+			found = read?
+			parse_tail(found.cursor, found.value)
+		}
 	}
 }
 
@@ -273,6 +299,24 @@ expect Kdl.parse("node {} /-foo\n") == Err(Refused(SlashdashNeedsChildrenBlock))
 # A `}` with no block open ends the node list, leaving text `parse` has no node
 # to read it as.
 expect Kdl.parse("node\n}\n") == Err(Refused(TrailingContent))
+
+# ---------------------------------------------------------------
+# What a Tail takes, as its transitions rather than as documents: what a Phase
+# refuses needs no source text around it.
+# ---------------------------------------------------------------
+
+after_block : Tail
+after_block = { ..empty_tail, phase: ChildrenRead }
+
+expect entry_read(after_block, "a".to_utf8(), Kept) == Err(Refused(ChildrenBlockOrNodeEndExpected))
+expect entry_read(after_block, "a".to_utf8(), Discarded) == Err(Refused(SlashdashNeedsChildrenBlock))
+expect children_read(after_block, "{}".to_utf8()) == Err(Refused(SecondChildrenBlock))
+
+expect entry_read(empty_tail, "1".to_utf8(), Kept) == Ok({ value: { ..empty_tail, args: [Document.value(Integer(1))] }, cursor: [] })
+expect entry_read(empty_tail, "1".to_utf8(), Discarded) == Ok({ value: empty_tail, cursor: [] })
+
+expect Cursor.map(slashdash_children_read(empty_tail, "{}".to_utf8()), |t| t.phase) == Ok({ value: Children, cursor: [] })
+expect Cursor.map(children_read(empty_tail, "{}".to_utf8()), |t| t.phase) == Ok({ value: ChildrenRead, cursor: [] })
 
 # ---------------------------------------------------------------
 # What a Document is, rather than what it prints. The Canonical form sorts,
