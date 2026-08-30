@@ -71,11 +71,11 @@
         "nixpkgs-darwin": "nixpkgs-darwin"
       },
       "locked": {
-        "lastModified": 1787750198,
-        "narHash": "sha256-BO/i4/IyW4STyiFXP8lBooFqs3g8H0bRAUeBvbUhZCA=",
+        "lastModified": 1788021805,
+        "narHash": "sha256-k28YQbnl1ZkM4ru6/puTr5ogApA+hU30tgLGLxyqGus=",
         "owner": "thebrandonlucas",
         "repo": "roc-overlay",
-        "rev": "91373db042aaca0b9f2e82417533d03b42084803",
+        "rev": "835ef8d04f94abb907f43592966ec7449c275213",
         "type": "github"
       },
       "original": {

@@ -130,7 +130,7 @@
         } ''
           export HOME="$TMPDIR"
           # The file name roc prints here is not the one that failed
-          # (nightly-2026-08-26): a bad Cursor.roc is reported as Corpus.roc.
+          # (nightly-2026-08-29): a bad Cursor.roc is reported as "CharKind.r".
           roc fmt --check ${src}/lib ${src}/test || {
             echo "roc names the wrong file above — run 'roc fmt lib test' and read the diff"
             exit 1

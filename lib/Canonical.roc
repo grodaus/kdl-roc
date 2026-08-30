@@ -48,15 +48,15 @@ write = |document, indent, text| if List.is_empty(document) {
 	Str.join_with(List.map(document, |n| print_node(n, 0, indent, text)), "")
 }
 
-compare_bytes : List(U8), List(U8) -> [LT, EQ, GT]
+compare_bytes : List(U8), List(U8) -> [Before, Same, After]
 compare_bytes = |a, b| match (a, b) {
-	([], []) => EQ
-	([], _) => LT
-	(_, []) => GT
+	([], []) => Same
+	([], _) => Before
+	(_, []) => After
 	([x, .. as xs], [y, .. as ys]) => if x < y {
-		LT
+		Before
 	} else if x > y {
-		GT
+		After
 	} else {
 		compare_bytes(xs, ys)
 	}
