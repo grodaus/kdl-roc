@@ -14,7 +14,7 @@ recorded there, and 95 malformed ones are refused.
 ```roc
 app [main!] {
     pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.22.0/F1JVZPYfWP71s8vk6tHcV1Qx1Ef6CZkwswGoCn8VHZmL.tar.zst",
-    kdl: "https://github.com/grodaus/kdl-roc/releases/download/v0.1.0/4PFD8jSYS3TCJELejvrkaTnj6jsCLLafvQqqGciUVJGd.tar.zst",
+    kdl: "https://github.com/grodaus/kdl-roc/releases/download/v0.2.0/FnDzJk4JDN7TstpRX4tk8CimFnGh4E9yCCBoiJ4EsKvJ.tar.zst",
 }
 
 import pf.Stdout
@@ -27,7 +27,7 @@ main! = |_args| {
     source =
         \\package {
         \\  name "kdl-roc"
-        \\  version "0.1.0"
+        \\  version "0.2.0"
         \\}
 
     match Kdl.parse(source) {
